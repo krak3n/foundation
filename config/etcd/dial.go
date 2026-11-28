@@ -1,0 +1,390 @@
+package etcd
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	clientv3 "go.etcd.io/etcd/client/v3"
+	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// The limits of [Dial].
+const (
+	// MaxEndpoints is the most endpoints of one client.
+	MaxEndpoints = 16
+
+	// maxEndpointBytes is the longest endpoint, before it is made explicit.
+	maxEndpointBytes = 256
+
+	// maxUserBytes and maxPasswordBytes bound a login.
+	maxUserBytes     = 255
+	maxPasswordBytes = 1024
+
+	// maxClientRecv and maxClientSend are what the client may receive in one answer
+	// and send in one request. The provider needs about 1.1 MiB to read a struct, and
+	// its own calls ask for less; what a read of anything else may buffer is what is
+	// left over, never what a server chooses.
+	maxClientRecv = 2 << 20
+	maxClientSend = 256 << 10
+
+	// keepAliveTime and keepAliveTimeout find a connection that has died without
+	// saying so.
+	keepAliveTime    = 30 * time.Second
+	keepAliveTimeout = 10 * time.Second
+)
+
+// Config is what [Dial] needs to make a client. The zero value is not usable: it
+// has no endpoint and no TLS.
+type Config struct {
+	// Endpoints are the members of the cluster, one to MaxEndpoints, as host:port
+	// or https://host:port (http://host:port with Plaintext). A host is a name or an
+	// IP address, and nothing else may be in one: no user, path, query or other
+	// scheme. Each is made explicit, so what the client does never depends on how
+	// it was spelt. A name is letters, digits and hyphens (no underscore, no
+	// trailing dot, and it does not end in a number).
+	Endpoints []string
+
+	// TLS is how the client checks the cluster, and the certificate it presents if
+	// the cluster asks for one. It is required, except with Plaintext. It must verify
+	// the server (InsecureSkipVerify is refused) and allow no version older than TLS
+	// 1.2. It is copied: Dial changes none of it. Nothing else of it is judged (the
+	// cipher suites are the caller's choice).
+	TLS *tls.Config
+
+	// Plaintext allows a connection without TLS, to a cluster on this machine only:
+	// every endpoint must be a loopback IP address, so "localhost" is not enough. It
+	// cannot be combined with TLS, or with a login.
+	Plaintext bool
+
+	// Username and Password log in to a cluster that has authentication on. Either
+	// both or neither. They need TLS, as everything the client sends is readable
+	// without it.
+	Username string
+	Password string
+
+	// Timeout bounds the login, the only thing the client waits for when it is made.
+	// It is from MinTimeout to MaxTimeout, and zero means DefaultTimeout. The cluster
+	// is not contacted otherwise until the first call, which fails closed.
+	Timeout time.Duration
+}
+
+// String describes the settings without the password, in every verb and when the
+// value is inside another that fmt can reach (an exported field, a slice or a
+// map), and for an encoder (see MarshalText). A value held in an unexported field
+// is printed by fmt without calling a method, as any value is, so do not print a
+// struct that holds the settings like that.
+func (c Config) String() string {
+	var b strings.Builder
+
+	b.WriteString("etcd.Config{")
+	b.WriteString(strconv.Itoa(len(c.Endpoints)))
+	b.WriteString(" endpoints")
+
+	if c.TLS != nil {
+		b.WriteString(", tls")
+	}
+
+	if c.Plaintext {
+		b.WriteString(", plaintext")
+	}
+
+	if c.Username != "" || c.Password != "" {
+		b.WriteString(", login")
+	}
+
+	b.WriteString("}")
+
+	return b.String()
+}
+
+// GoString is String for %#v.
+func (c Config) GoString() string { return c.String() }
+
+// MarshalText is String for an encoder, and for a [log/slog] handler, so that the
+// settings inside another value are not written out.
+func (c Config) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
+
+// Dial makes a client for [New] that is safe to use with what a program holds:
+// it needs TLS that verifies the cluster (or Plaintext, to loopback only), sends
+// no login without TLS, never lets the cluster change where the client goes, has
+// a limit on what it receives and sends, notices a connection that died, and says
+// nothing on its own. A mistake in cfg is an error that says which setting, never
+// what it held.
+//
+// The client is the caller's to Close. It does not connect until it is used, so
+// Dial does not show that the cluster is there; the first read does, and a
+// provider that can't read stops startup. With a login the cluster is contacted
+// now, for at most Timeout; the client logs in again, bounded by the context of
+// the call, when its token is refused, and so keeps the password (as the client
+// of the library always does: do not print the client).
+//
+// The client sends a keepalive ping while a call is in flight, so a dead
+// connection ends that call rather than hanging it; an idle one is found by the
+// next call.
+func Dial(cfg Config) (*clientv3.Client, error) {
+	timeout := cfg.Timeout
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+
+	if timeout < MinTimeout || timeout > MaxTimeout {
+		return nil, invalid("invalid timeout: it must be between " + MinTimeout.String() + " and " + MaxTimeout.String())
+	}
+
+	tlsConfig, err := checkTLS(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := checkLogin(cfg); err != nil {
+		return nil, err
+	}
+
+	endpoints, err := checkEndpoints(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	c, err := clientv3.New(clientv3.Config{
+		Endpoints:            endpoints,
+		DialTimeout:          timeout,
+		DialKeepAliveTime:    keepAliveTime,
+		DialKeepAliveTimeout: keepAliveTimeout,
+		MaxCallSendMsgSize:   maxClientSend,
+		MaxCallRecvMsgSize:   maxClientRecv,
+		TLS:                  tlsConfig,
+		Username:             cfg.Username,
+		Password:             cfg.Password,
+		Logger:               zap.NewNop(),
+	})
+	if err != nil {
+		return nil, newDialError(err)
+	}
+
+	return c, nil
+}
+
+// A dialError is a failure to make the client, with a fixed reason.
+type dialError struct {
+	reason string
+	cause  error
+}
+
+func (e *dialError) Error() string { return "etcd: could not create the client: " + e.reason }
+
+func (e *dialError) Unwrap() error { return e.cause }
+
+// newDialError turns what the client returned into a reason. Only the deadline is
+// kept, for errors.Is: the rest can name an address or a user.
+func newDialError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded {
+		return &dialError{reason: "timed out", cause: context.DeadlineExceeded}
+	}
+
+	return &dialError{reason: "the cluster could not be reached or refused the login"}
+}
+
+// checkTLS returns the settings to use: a copy of the caller's, nil for plain text.
+func checkTLS(cfg Config) (*tls.Config, error) {
+	switch {
+	case cfg.Plaintext && cfg.TLS != nil:
+		return nil, invalid("TLS and Plaintext cannot be used together")
+	case cfg.Plaintext:
+		return nil, nil
+	case cfg.TLS == nil:
+		return nil, invalid("TLS is required: give TLS, or Plaintext for a cluster on this machine")
+	}
+
+	// What is checked is the copy that is used, not what the caller can still change.
+	c := cfg.TLS.Clone()
+
+	switch {
+	case c.InsecureSkipVerify:
+		return nil, invalid("TLS must verify the server")
+	case c.MinVersion != 0 && c.MinVersion < tls.VersionTLS12:
+		return nil, invalid("TLS must not allow a version older than 1.2")
+	}
+
+	c.MinVersion = max(c.MinVersion, tls.VersionTLS12)
+
+	return c, nil
+}
+
+// checkLogin says what is wrong with the login, if anything.
+func checkLogin(cfg Config) error {
+	if cfg.Username == "" && cfg.Password == "" {
+		return nil
+	}
+
+	switch {
+	case cfg.Username == "" || cfg.Password == "":
+		return invalid("invalid login: give both a username and a password, or neither")
+	case cfg.Plaintext:
+		return invalid("invalid login: a login needs TLS")
+	case len(cfg.Username) > maxUserBytes || len(cfg.Password) > maxPasswordBytes:
+		return invalid("invalid login: the username or the password is too long")
+	case !utf8.ValidString(cfg.Username) || !utf8.ValidString(cfg.Password) || strings.ContainsRune(cfg.Username, 0) || strings.ContainsRune(cfg.Password, 0):
+		return invalid("invalid login: the username and the password must be text without NUL")
+	}
+
+	return nil
+}
+
+// checkEndpoints makes every endpoint explicit and says which one is wrong, by
+// position, if one is.
+func checkEndpoints(cfg Config) ([]string, error) {
+	if len(cfg.Endpoints) == 0 || len(cfg.Endpoints) > MaxEndpoints {
+		return nil, invalid("invalid endpoints: there must be from 1 to " + strconv.Itoa(MaxEndpoints))
+	}
+
+	seen := map[string]bool{}
+	out := make([]string, 0, len(cfg.Endpoints))
+
+	for i, raw := range cfg.Endpoints {
+		ep, reason := endpoint(raw, cfg.Plaintext)
+		if reason != "" {
+			return nil, invalid("invalid endpoint " + strconv.Itoa(i+1) + ": " + reason)
+		}
+
+		if seen[ep] {
+			return nil, invalid("invalid endpoint " + strconv.Itoa(i+1) + ": it is listed twice")
+		}
+
+		seen[ep] = true
+		out = append(out, ep)
+	}
+
+	return out, nil
+}
+
+// endpoint makes raw an explicit https://host:port (http:// for plain text), or
+// says why it is not one. Only what a host name or an address needs is allowed,
+// so nothing the client or the network stack reads specially can get in.
+func endpoint(raw string, plaintext bool) (string, string) {
+	scheme := "https"
+	if plaintext {
+		scheme = "http"
+	}
+
+	switch {
+	case raw == "":
+		return "", "it is empty"
+	case len(raw) > maxEndpointBytes:
+		return "", "it is too long"
+	}
+
+	for i := range len(raw) {
+		c := raw[i]
+
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '-', c == ':', c == '[', c == ']', c == '/':
+		default:
+			return "", "it has a character that is not allowed in a host and port"
+		}
+	}
+
+	rest := raw
+
+	if strings.Contains(raw, "/") {
+		given, after, ok := strings.Cut(raw, "://")
+		if !ok || strings.Contains(after, "/") {
+			return "", "it must be host:port or " + scheme + "://host:port"
+		}
+
+		if given != scheme {
+			return "", "its scheme must be " + scheme
+		}
+
+		rest = after
+	}
+
+	host, port, err := net.SplitHostPort(rest)
+	if err != nil {
+		return "", "it must be host:port or " + scheme + "://host:port"
+	}
+
+	if reason := checkPort(port); reason != "" {
+		return "", reason
+	}
+
+	bracketed := strings.HasPrefix(rest, "[")
+
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if bracketed != addr.Is6() || addr.Zone() != "" {
+			return "", "its address is not written as an address is"
+		}
+
+		if plaintext && !addr.IsLoopback() {
+			return "", "with Plaintext it must be a loopback IP address"
+		}
+
+		return scheme + "://" + net.JoinHostPort(addr.String(), port), ""
+	}
+
+	switch {
+	case plaintext:
+		return "", "with Plaintext it must be a loopback IP address"
+	case bracketed || !hostname(host):
+		return "", "its host is not a host name or an IP address"
+	}
+
+	return scheme + "://" + net.JoinHostPort(strings.ToLower(host), port), ""
+}
+
+// checkPort says what is wrong with a port: digits only, 1 to 65535, no leading
+// zero.
+func checkPort(port string) string {
+	n, err := strconv.ParseUint(port, 10, 16)
+
+	for i := range len(port) {
+		if port[i] < '0' || port[i] > '9' {
+			err = errors.New("not a number")
+		}
+	}
+
+	if err != nil || n == 0 || (len(port) > 1 && port[0] == '0') {
+		return "its port must be a number from 1 to 65535"
+	}
+
+	return ""
+}
+
+// hostname is a DNS name: labels of letters, digits and hyphens, none empty or
+// over 63 bytes, none starting or ending with a hyphen, at most 253 bytes in all,
+// and not ending in a number: "127.1" and "010.0.0.1" are not names, and the
+// system's resolver may read them as addresses, which is not what was written.
+func hostname(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+
+	labels := strings.Split(host, ".")
+	if last := labels[len(labels)-1]; strings.Trim(last, "0123456789") == "" {
+		return false
+	}
+
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+
+		for i := range len(label) {
+			c := label[i]
+			if c != '-' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+				return false
+			}
+		}
+	}
+
+	return true
+}

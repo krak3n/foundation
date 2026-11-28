@@ -132,8 +132,9 @@ func (s *Server) Close() { s.srv.Stop() }
 // Endpoint is the address the server listens on, as host:port.
 func (s *Server) Endpoint() string { return s.lis.Addr().String() }
 
-// Client returns a client for the server that trusts only the certificate it made,
-// and closes it when the test ends. The client is the real one: what is tested is
+// Client returns a client for the server that trusts only the certificate it made
+// (or, for a server made WithPlaintext, speaks plain text), logs in if the server
+// was made WithAuth, and closes it when the test ends. The client is the real one: what is tested is
 // what a program would do.
 func (s *Server) Client(tb testing.TB) *clientv3.Client {
 	tb.Helper()
