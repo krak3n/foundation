@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"net"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -48,6 +50,21 @@ func WithKV(kv etcdserverpb.KVServer) Option {
 	return optionFunc(func(s *Server) { s.kv = kv })
 }
 
+// WithPlaintext makes the server speak plain text instead of TLS, on loopback,
+// for a test of what a program does when it is told not to use TLS, and of a
+// client that must refuse to.
+func WithPlaintext() Option {
+	return optionFunc(func(s *Server) { s.plain = true })
+}
+
+// WithAuth makes the server ask for a login, as etcd does when authentication is
+// on: Authenticate with this name and password gives a token, every other call
+// needs the token, and a wrong password is refused. Calls (including the
+// password of a login) are recorded like any other.
+func WithAuth(name, password string) Option {
+	return optionFunc(func(s *Server) { s.user, s.password, s.token = name, password, "token-"+rand.Text() })
+}
+
 // A Server is a fake etcd. It is safe for concurrent use.
 type Server struct {
 	lis  net.Listener
@@ -56,6 +73,9 @@ type Server struct {
 	pool *x509.CertPool
 
 	kv etcdserverpb.KVServer
+
+	plain                 bool
+	user, password, token string
 
 	mu    sync.Mutex
 	store *store
@@ -85,12 +105,18 @@ func NewServer(tb testing.TB, opts ...Option) *Server {
 		}
 	}
 
-	s.srv = grpc.NewServer(
-		grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})),
-		grpc.ChainUnaryInterceptor(s.record),
-	)
+	opts2 := []grpc.ServerOption{grpc.ChainUnaryInterceptor(s.record, s.authorise)}
+	if !s.plain {
+		opts2 = append(opts2, grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})))
+	}
+
+	s.srv = grpc.NewServer(opts2...)
 
 	etcdserverpb.RegisterKVServer(s.srv, s.kv)
+
+	if s.token != "" {
+		etcdserverpb.RegisterAuthServer(s.srv, authServer{s: s})
+	}
 
 	go func() { _ = s.srv.Serve(lis) }()
 
@@ -112,12 +138,20 @@ func (s *Server) Endpoint() string { return s.lis.Addr().String() }
 func (s *Server) Client(tb testing.TB) *clientv3.Client {
 	tb.Helper()
 
-	c, err := clientv3.New(clientv3.Config{
+	cfg := clientv3.Config{
 		Endpoints:   []string{s.Endpoint()},
 		DialTimeout: 5 * time.Second,
 		TLS:         s.TLSConfig(),
 		Logger:      zap.NewNop(),
-	})
+		Username:    s.user,
+		Password:    s.password,
+	}
+
+	if s.plain {
+		cfg.Endpoints, cfg.TLS = []string{"http://" + s.Endpoint()}, nil
+	}
+
+	c, err := clientv3.New(cfg)
 	if err != nil {
 		tb.Fatalf("etcdtest: client: %v", err)
 	}
@@ -151,6 +185,19 @@ func (s *Server) Calls() []Call {
 	return append([]Call(nil), s.calls...)
 }
 
+// authorise refuses a call without the token when the server asks for a login.
+func (s *Server) authorise(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	if s.token == "" || info.FullMethod == "/etcdserverpb.Auth/Authenticate" {
+		return next(ctx, req)
+	}
+
+	if md, ok := metadata.FromIncomingContext(ctx); !ok || !slices.Contains(md.Get("token"), s.token) {
+		return nil, status.Error(codes.Unauthenticated, "etcdserver: invalid auth token")
+	}
+
+	return next(ctx, req)
+}
+
 // record keeps every call, before it is answered.
 func (s *Server) record(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 	s.mu.Lock()
@@ -158,6 +205,21 @@ func (s *Server) record(ctx context.Context, req any, info *grpc.UnaryServerInfo
 	s.mu.Unlock()
 
 	return next(ctx, req)
+}
+
+// authServer answers the login.
+type authServer struct {
+	etcdserverpb.UnimplementedAuthServer
+
+	s *Server
+}
+
+func (a authServer) Authenticate(_ context.Context, req *etcdserverpb.AuthenticateRequest) (*etcdserverpb.AuthenticateResponse, error) {
+	if req.Name != a.s.user || req.Password != a.s.password {
+		return nil, status.Error(codes.InvalidArgument, "etcdserver: authentication failed, invalid user ID or password")
+	}
+
+	return &etcdserverpb.AuthenticateResponse{Token: a.s.token}, nil
 }
 
 type optionFunc func(*Server)
