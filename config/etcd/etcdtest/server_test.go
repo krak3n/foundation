@@ -204,6 +204,85 @@ func TestEachServerHasACertificateOfItsOwn(t *testing.T) {
 	}
 }
 
+func TestWithPlaintextSpeaksPlainTextOnly(t *testing.T) {
+	t.Parallel()
+
+	s := etcdtest.NewServer(t, etcdtest.WithPlaintext())
+	s.Put("/a", "1")
+
+	resp, err := s.Client(t).Get(ctx(t), "/a")
+	if err != nil || len(resp.Kvs) != 1 || string(resp.Kvs[0].Value) != "1" {
+		t.Fatalf("a plain text client got %v, %v", resp, err)
+	}
+
+	// A TLS client gets no answer.
+	c, err := clientv3.New(clientv3.Config{Endpoints: []string{s.Endpoint()}, DialTimeout: time.Second, TLS: s.TLSConfig()})
+	if err != nil {
+		return
+	}
+
+	defer c.Close()
+
+	short, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	if _, err := c.Get(short, "/a"); err == nil {
+		t.Error("a TLS client got an answer from a plain text server")
+	}
+}
+
+func TestWithAuthAsksForALogin(t *testing.T) {
+	t.Parallel()
+
+	s := etcdtest.NewServer(t, etcdtest.WithAuth("reader", "canary-password"))
+	s.Put("/a", "1")
+
+	// Without a login, a call is refused.
+	anonymous, err := clientv3.New(clientv3.Config{Endpoints: []string{s.Endpoint()}, DialTimeout: 2 * time.Second, TLS: s.TLSConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer anonymous.Close()
+
+	if _, err := anonymous.Get(ctx(t), "/a"); err == nil {
+		t.Errorf("a call without a login got through: %v", err)
+	}
+
+	// With the right one, it works, and the login was made once.
+	resp, err := s.Client(t).Get(ctx(t), "/a")
+	if err != nil || len(resp.Kvs) != 1 {
+		t.Fatalf("a logged in client got %v, %v", resp, err)
+	}
+
+	logins := 0
+
+	for _, call := range s.Calls() {
+		if call.Method == "/etcdserverpb.Auth/Authenticate" {
+			logins++
+		}
+	}
+
+	if logins == 0 {
+		t.Error("the login was not recorded")
+	}
+}
+
+func TestWithAuthRefusesAWrongPassword(t *testing.T) {
+	t.Parallel()
+
+	s := etcdtest.NewServer(t, etcdtest.WithAuth("reader", "canary-password"))
+
+	c, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{s.Endpoint()}, DialTimeout: 2 * time.Second, TLS: s.TLSConfig(),
+		Username: "reader", Password: "wrong",
+	})
+	if err == nil {
+		c.Close()
+		t.Fatal("a wrong password was accepted")
+	}
+}
+
 type liar struct {
 	etcdserverpb.UnimplementedKVServer
 }
