@@ -230,37 +230,39 @@ func TestWithKVReplacesTheAnswers(t *testing.T) {
 	}
 }
 
-func TestCloseStopsTheServer(t *testing.T) {
-	t.Parallel()
-
-	s := etcdtest.NewServer(t)
-
-	conn, err := net.DialTimeout("tcp", s.Endpoint(), time.Second)
+// answers says whether something at endpoint completes a TLS handshake with
+// cfg. Connecting proves nothing: another server of a parallel test can be given
+// the port that was freed. Each server has a certificate of its own, so only the
+// one cfg belongs to can answer.
+func answers(endpoint string, cfg *tls.Config) bool {
+	conn, err := net.DialTimeout("tcp", endpoint, time.Second)
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	conn.Close()
-
-	s.Close()
-	s.Close() // twice is fine
-
-	// Another server of a parallel test can be given the port that was freed, so
-	// being able to connect proves nothing. Each server has a certificate of its
-	// own, so only this one can complete a handshake with its configuration.
-	conn, err = net.DialTimeout("tcp", s.Endpoint(), time.Second)
-	if err != nil {
-		return
+		return false
 	}
 
 	defer conn.Close()
 
 	_ = conn.SetDeadline(time.Now().Add(time.Second))
 
-	cfg := s.TLSConfig()
+	cfg = cfg.Clone()
 	cfg.ServerName = "127.0.0.1"
 
-	if err := tls.Client(conn, cfg).Handshake(); err == nil {
+	return tls.Client(conn, cfg).Handshake() == nil
+}
+
+func TestCloseStopsTheServer(t *testing.T) {
+	t.Parallel()
+
+	s := etcdtest.NewServer(t)
+
+	if !answers(s.Endpoint(), s.TLSConfig()) {
+		t.Fatal("the server does not answer before Close")
+	}
+
+	s.Close()
+	s.Close() // twice is fine
+
+	if answers(s.Endpoint(), s.TLSConfig()) {
 		t.Error("the server answers after Close")
 	}
 }
@@ -268,10 +270,18 @@ func TestCloseStopsTheServer(t *testing.T) {
 func TestServerStopsWithTheTest(t *testing.T) {
 	t.Parallel()
 
-	var endpoint string
+	var (
+		endpoint string
+		cfg      *tls.Config
+	)
 
 	t.Run("inner", func(t *testing.T) {
-		endpoint = etcdtest.NewServer(t).Endpoint()
+		s := etcdtest.NewServer(t)
+		endpoint, cfg = s.Endpoint(), s.TLSConfig()
+
+		if !answers(endpoint, cfg) {
+			t.Error("the server does not answer during its test")
+		}
 	})
 
 	if endpoint == "" {
@@ -279,10 +289,8 @@ func TestServerStopsWithTheTest(t *testing.T) {
 	}
 
 	// The listener is closed when the subtest's cleanup has run.
-	conn, err := net.DialTimeout("tcp", endpoint, time.Second)
-	if err == nil {
-		conn.Close()
-		t.Error("the server still accepts connections after its test ended")
+	if answers(endpoint, cfg) {
+		t.Error("the server still answers after its test ended")
 	}
 }
 
