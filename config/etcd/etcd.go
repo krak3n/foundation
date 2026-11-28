@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.krak3n.dev/foundation/config"
+	"go.krak3n.dev/foundation/internal/safetext"
 )
 
 // The limits that bound what the provider reads. A value or a prefix over them is
@@ -36,6 +39,10 @@ const (
 	// MaxPrefixBytes is the longest prefix.
 	MaxPrefixBytes = 256
 
+	// MaxCheckKeys is the most keys under a root that Check looks at. More than
+	// that is an error, not a partial report.
+	MaxCheckKeys = 1024
+
 	// DefaultTimeout is the time a read may take, unless WithTimeout says otherwise.
 	DefaultTimeout = 5 * time.Second
 
@@ -49,6 +56,15 @@ const (
 	// maxResponse is what the client may receive for one read: every value, and room
 	// for the keys and the framing of each.
 	maxResponse = MaxTotalBytes + MaxFields*1024
+
+	// maxCheckResponse is what the client may receive for the keys under a root.
+	maxCheckResponse = 1 << 20
+
+	// maxKeyShown is the longest key name Check reports before it is cut.
+	maxKeyShown = 256
+
+	// maxAsked is the most keys the provider remembers having been asked for.
+	maxAsked = 1 << 16
 )
 
 // An Option changes a [Provider].
@@ -69,6 +85,10 @@ type Provider struct {
 	client  *clientv3.Client
 	prefix  string
 	timeout time.Duration
+
+	mu         sync.Mutex
+	asked      map[string]struct{}
+	overflowed bool // more keys were asked for than maxAsked: Check then fails, for good
 }
 
 // New makes a provider that reads the keys under prefix with client. The prefix is
@@ -130,6 +150,8 @@ func (p *Provider) Unmarshal(path []string, dst any) error {
 		return errors.Join(errs...)
 	}
 
+	p.record(leaves)
+
 	values, err := p.read(leaves)
 	if err != nil {
 		return err
@@ -158,6 +180,65 @@ func (p *Provider) Unmarshal(path []string, dst any) error {
 				errs = append(errs, fe(err))
 			}
 		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// Check lists the keys under the root, the path of the root function, that
+// nothing asked for, and returns a [*config.FieldError] wrapping
+// [config.ErrUnknown] for each, named relative to the prefix ("svc/adrr"), sorted
+// and joined with [errors.Join]. It is a typo detector: a key that differs in case
+// or spelling from the one a field reads is never read. Call it once every
+// function has loaded its configuration, as
+// [go.krak3n.dev/foundation.WithStrictConfig] does, since the keys of a function
+// that has not loaded yet look like typos.
+//
+// The keys asked for are remembered for as long as the provider lives, across the
+// instances of a program that restarts and the candidates beside them, so a key
+// that an earlier instance asked for is still known when a later one does not
+// load that function: a typo detector that can miss a key, never report a good
+// one. Past 65,536 keys remembered, Check is an error.
+//
+// It reads only the names of the keys, never a value, in one read of at most
+// MaxCheckKeys; more keys than that, an answer that is not what was asked for, or a
+// cluster that can't be read is an error that says no more than why, and is not
+// an unknown key, so no ignore pattern covers it. The role that reads must be
+// allowed to read the whole range of the root's keys.
+func (p *Provider) Check(root []string) error {
+	if err := p.check(); err != nil {
+		return err
+	}
+
+	words := config.Keys(root)
+	if len(words) == 0 {
+		return invalid("the root names no function")
+	}
+
+	dir := p.prefix
+	for _, w := range words {
+		dir += "/" + strings.ToLower(w)
+	}
+
+	keys, err := p.list(dir + "/")
+	if err != nil {
+		return err
+	}
+
+	asked, overflowed := p.snapshot()
+	if overflowed {
+		return invalid("too many keys were asked for to check them")
+	}
+
+	var errs []error
+
+	for _, key := range keys {
+		if _, ok := asked[key]; ok {
+			continue
+		}
+
+		name := safetext.Clip(strings.TrimPrefix(key, p.prefix+"/"), maxKeyShown)
+		errs = append(errs, &config.FieldError{Provider: "etcd", Key: name, Err: config.ErrUnknown})
 	}
 
 	return errors.Join(errs...)
@@ -262,6 +343,88 @@ func (p *Provider) read(leaves []leaf) (values []*string, err error) {
 	}
 
 	return values, nil
+}
+
+// record remembers that the keys of leaves were asked for, so Check does not
+// take them for typos.
+func (p *Provider) record(leaves []leaf) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.asked == nil {
+		p.asked = map[string]struct{}{}
+	}
+
+	for _, l := range leaves {
+		if _, ok := p.asked[l.key]; !ok && len(p.asked) >= maxAsked {
+			p.overflowed = true
+
+			return
+		}
+
+		p.asked[l.key] = struct{}{}
+	}
+}
+
+// snapshot returns the keys asked for so far, and whether there were more than
+// maxAsked, in which case the set is incomplete.
+func (p *Provider) snapshot() (map[string]struct{}, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return maps.Clone(p.asked), p.overflowed
+}
+
+// list returns the keys under dir, which ends in a slash, in one read of keys
+// only, and checks the answer: every key is under dir, they are in order without
+// repeats, none has a value, and there are no more than MaxCheckKeys.
+func (p *Provider) list(dir string) (keys []string, err error) {
+	defer func() {
+		if recover() != nil {
+			keys, err = nil, &readError{reason: "request failed"}
+		}
+	}()
+
+	if p.client == nil {
+		return nil, invalid("no client")
+	}
+
+	req := &etcdserverpb.RangeRequest{
+		Key:      []byte(dir),
+		RangeEnd: []byte(clientv3.GetPrefixRangeEnd(dir)),
+		KeysOnly: true,
+		Limit:    MaxCheckKeys + 1,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+	defer cancel()
+
+	resp, err := clientv3.RetryKVClient(p.client).Range(ctx, req, grpc.MaxCallRecvMsgSize(maxCheckResponse), grpc.WaitForReady(true))
+	if err != nil {
+		return nil, failure(ctx, err)
+	}
+
+	if resp.More || len(resp.Kvs) > MaxCheckKeys {
+		return nil, &readError{reason: "a limit was reached: there are too many keys to check"}
+	}
+
+	previous := ""
+
+	for i, kv := range resp.Kvs {
+		if kv == nil || len(kv.Value) != 0 {
+			return nil, &readError{reason: "the answer is not what was asked for"}
+		}
+
+		key := string(kv.Key)
+		if !strings.HasPrefix(key, dir) || (i > 0 && key <= previous) {
+			return nil, &readError{reason: "the answer is not what was asked for"}
+		}
+
+		keys = append(keys, key)
+		previous = key
+	}
+
+	return keys, nil
 }
 
 type optionFunc func(*Provider)
