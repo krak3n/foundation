@@ -21,7 +21,10 @@
 // of at most MaxCheckKeys, reported relative to the prefix, so "svc/adrr". The
 // role that reads must be allowed to read the whole range under the root.
 //
-// What the provider can't do is make the client safe. Build it with TLS, a limit
-// on the size of what it receives and credentials of a role that may only read
-// the prefix.
+// The client is made with [Dial], which refuses what would make it unsafe: no TLS
+// (a cluster on this machine may be reached in plain text, if asked), TLS that
+// does not verify the cluster, a login without TLS, an endpoint that says more
+// than a host and a port. It limits what the client receives and sends, never
+// lets the cluster change where it goes, and says nothing on its own. The role
+// the client logs in as should be able to read the prefix and nothing else.
 package etcd
