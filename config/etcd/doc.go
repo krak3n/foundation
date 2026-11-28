@@ -15,6 +15,12 @@
 // fallback to what other layers hold. Errors give a reason, never a value, a key
 // the cluster sent or an address.
 //
+// With foundation.WithStrictConfig the provider also checks, once everything has
+// loaded, for keys under the root that nothing asked for (a misspelt key is
+// otherwise never read): one read of the names of the keys, never their values,
+// of at most MaxCheckKeys, reported relative to the prefix, so "svc/adrr". The
+// role that reads must be allowed to read the whole range under the root.
+//
 // What the provider can't do is make the client safe. Build it with TLS, a limit
 // on the size of what it receives and credentials of a role that may only read
 // the prefix.
