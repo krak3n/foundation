@@ -51,6 +51,41 @@ test:
 	go test -race -count=1 -timeout 60s ./...
 	@set -e; for dir in $(MODULES); do echo "go test: $${dir}"; (cd "$${dir}" && go test -race -count=1 -timeout 120s ./...); done
 
+# --- A real etcd to try config/etcd/example against, for development only ---
+#
+# One node in a container with no login and no TLS, so the port is published on
+# 127.0.0.1 and nowhere else. COMPACTION=1 turns on aggressive compaction, to try a
+# watch that falls behind. The image is pinned by digest in the Dockerfile, which is
+# sent on standard input so that nothing else is copied into the build. KEY, VALUE and
+# KEYS go into single quotes, so they must not contain one (it is your own command
+# line). ETCD_NAME is the container and the image tag, so lower case.
+ETCD_NAME ?= foundation-etcd-example
+# What etcd-get lists. Not ETCD_PREFIX, which the example reads from the environment.
+KEYS ?= /config/
+
+.PHONY: etcd-up
+etcd-up:
+	docker build -q -t $(ETCD_NAME) - < config/etcd/example/Dockerfile
+	-docker rm -f $(ETCD_NAME) > /dev/null 2>&1
+	docker run -d --name $(ETCD_NAME) -p 127.0.0.1:2379:2379 $(ETCD_NAME) $(if $(COMPACTION),--auto-compaction-mode=revision --auto-compaction-retention=5)
+	@i=0; until docker exec $(ETCD_NAME) etcdctl endpoint health > /dev/null 2>&1; do \
+		i=$$((i+1)); [ $$i -lt 30 ] || { echo 'etcd did not become ready'; exit 1; }; sleep 1; \
+	done; echo 'etcd is ready on 127.0.0.1:2379'
+
+.PHONY: etcd-down
+etcd-down:
+	docker rm -f $(ETCD_NAME)
+
+# make etcd-put KEY=/config/shop/api/region VALUE=eu-west
+.PHONY: etcd-put
+etcd-put:
+	@test -n '$(KEY)' || { echo 'usage: make etcd-put KEY=/config/shop/api/region VALUE=eu-west'; exit 2; }
+	docker exec $(ETCD_NAME) etcdctl put -- '$(KEY)' '$(VALUE)'
+
+.PHONY: etcd-get
+etcd-get:
+	docker exec $(ETCD_NAME) etcdctl get --prefix -- '$(KEYS)'
+
 # The release tooling: the scripts that write a release tag into versions.yaml and move
 # the provider modules to it, the checkers that keep the workflows and the release files from
 # regressing, and the version check (see .github/scripts).
