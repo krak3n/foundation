@@ -1,0 +1,10 @@
+{
+  "shop": {
+    "api": {
+      "name": "from-file",
+      "region": "file-region",
+      "addr": "127.0.0.1:1111",
+      "timeout": "1s"
+    }
+  }
+}
