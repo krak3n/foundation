@@ -9,8 +9,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"sync"
@@ -166,6 +169,24 @@ func (s *Server) Client(tb testing.TB) *clientv3.Client {
 // and no other, for a test that builds its own client.
 func (s *Server) TLSConfig() *tls.Config {
 	return &tls.Config{RootCAs: s.pool, MinVersion: tls.VersionTLS13}
+}
+
+// WriteCA writes the certificate that the server made for itself, which is its own
+// authority, as PEM to a file in the test's temporary directory (removed when the
+// test ends, readable by its owner only) and returns the path. It is what a
+// program that runs as a process is given in place of a *tls.Config: the file that
+// a real deployment names. Only the certificate is written, never the key.
+func (s *Server) WriteCA(tb testing.TB) string {
+	tb.Helper()
+
+	path := filepath.Join(tb.TempDir(), "ca.pem")
+	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.cert.Certificate[0]})
+
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		tb.Fatalf("etcdtest: write the authority: %v", err)
+	}
+
+	return path
 }
 
 // Put sets key to value.
