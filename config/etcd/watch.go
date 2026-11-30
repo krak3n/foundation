@@ -92,6 +92,11 @@ var (
 // cluster that can't be read for the first revision within the provider's timeout.
 // The errors say why and never the input. The role that watches must be allowed to
 // read the range of the root, as Check is.
+//
+// The root of a watch is at most 16 words and 1 KiB of key, which Check does not ask
+// of a path. The watch trusts the connection to notice that it is dead, as the client
+// of [Dial] does with its keepalive; a client made some other way should have one. If
+// the watch itself fails unexpectedly it ends, which the framework reports.
 func (p *Provider) Trigger(f interface{ Path() []string }) watch.Trigger {
 	t := &trigger{}
 
@@ -301,8 +306,12 @@ func (w *watcher) run(ctx context.Context, seen int64) {
 	defer w.emitter.End()
 
 	// A panic here would end the program from a goroutine that nothing can recover
-	// for: ending the watch is what the framework reports, once.
-	defer func() { _ = recover() }()
+	// for: the watch ends, which the framework reports, and so does one fixed line.
+	defer func() {
+		if recover() != nil {
+			slog.Error("etcd watch stopped")
+		}
+	}()
 
 	fresh := false
 
@@ -379,9 +388,11 @@ func (w *watcher) once(ctx context.Context, seen *int64) outcome {
 	for {
 		resp, err := st.Recv()
 		if err != nil {
-			if ctx.Err() == nil && !unconfirmed.Load() && status.Code(err) == codes.ResourceExhausted {
+			if ctx.Err() == nil && !unconfirmed.Load() && tooLarge(err) {
 				// The same revision would be answered with the same message for
-				// ever: what it says can't be known.
+				// ever: what it says can't be known. (A server that is only
+				// busy also says "resource exhausted", and that is just a lost
+				// stream.)
 				return behind
 			}
 
@@ -447,11 +458,10 @@ func (w *watcher) once(ctx context.Context, seen *int64) outcome {
 			continue
 		}
 
-		if rev > *seen {
-			// Nothing changed up to rev: a restart from here asks for less history
-			// that could be compacted.
-			*seen = rev
-		}
+		// A response with nothing in it (progress) does not move seen: its revision is
+		// the server's word, and a wrong one would make the next resume ask for a
+		// revision that is far ahead and miss real changes. The cost is a replay of
+		// what is not compacted, or one "fell behind" if it is.
 	}
 }
 
@@ -466,7 +476,7 @@ func (w *watcher) changes(resp *etcdserverpb.WatchResponse, seen *int64) bool {
 
 		switch {
 		case rev == 0:
-		case rev <= *seen || rev > maxRevision:
+		case rev < *seen || rev > maxRevision:
 			return false
 		default:
 			newest = max(newest, rev)
@@ -476,6 +486,11 @@ func (w *watcher) changes(resp *etcdserverpb.WatchResponse, seen *int64) bool {
 	*seen = newest
 
 	return true
+}
+
+// tooLarge says whether err is the client's own refusal of a message over the cap.
+func tooLarge(err error) bool {
+	return status.Code(err) == codes.ResourceExhausted && strings.Contains(status.Convert(err).Message(), "larger than max")
 }
 
 // stopped is o, unless the context is done, which ends the watch whatever the
@@ -524,6 +539,9 @@ func (w *watcher) backoff(ctx context.Context, why outcome) {
 // restored is called when a stream has stayed up for the healthy time: the wait
 // starts over, and a watch that was lost is said to be back.
 func (w *watcher) restored() {
+	// It runs on a timer, where a panic (in a log handler) would end the program.
+	defer func() { _ = recover() }()
+
 	w.mu.Lock()
 
 	w.wait = w.backoffMin
