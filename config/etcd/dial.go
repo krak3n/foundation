@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"strconv"
@@ -15,6 +16,8 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"go.krak3n.dev/foundation/internal/nilcheck"
 )
 
 // The limits of [Dial].
@@ -130,7 +133,15 @@ func (c Config) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
 // The client sends a keepalive ping while a call is in flight, so a dead
 // connection ends that call rather than hanging it; an idle one is found by the
 // next call.
-func Dial(cfg Config) (*clientv3.Client, error) {
+func Dial(cfg Config, opts ...DialOption) (*clientv3.Client, error) {
+	settings := dialSettings{logger: zap.NewNop()}
+
+	for _, opt := range opts {
+		if !nilcheck.Is(opt) {
+			opt.applyDial(&settings)
+		}
+	}
+
 	timeout := cfg.Timeout
 	if timeout == 0 {
 		timeout = DefaultTimeout
@@ -164,7 +175,7 @@ func Dial(cfg Config) (*clientv3.Client, error) {
 		TLS:                  tlsConfig,
 		Username:             cfg.Username,
 		Password:             cfg.Password,
-		Logger:               zap.NewNop(),
+		Logger:               settings.logger,
 	})
 	if err != nil {
 		return nil, newDialError(err)
@@ -172,6 +183,63 @@ func Dial(cfg Config) (*clientv3.Client, error) {
 
 	return c, nil
 }
+
+// A DialOption changes how [Dial] makes the client, in what the settings can't say:
+// where the client's own log goes. Options are applied in order, so the last
+// logger wins, and a nil one is skipped.
+type DialOption interface {
+	applyDial(*dialSettings)
+}
+
+// WithLogger gives the client the logger l, which then gets everything the client
+// logs, as it is. That can name endpoints, keys and users, and the text of what a
+// server said, so it is the caller's to protect: use [WithSlogLogger] unless the
+// program already has a zap logger it trusts with that. A nil l is no logger, and
+// the client says nothing, which is also what it does without this option.
+//
+// This is the client's own logger only. gRPC logs on its own, through one logger
+// for the whole process, which no option of a client can set: a program does that
+// with grpclog.SetLoggerV2, early in main, and an operator who sets
+// ETCD_CLIENT_DEBUG makes the etcd library do it at start up, with a logger that
+// writes to the standard error (a call in main replaces it).
+func WithLogger(l *zap.Logger) DialOption {
+	return dialOptionFunc(func(s *dialSettings) {
+		s.logger = l
+		if l == nil {
+			s.logger = zap.NewNop()
+		}
+	})
+}
+
+// WithSlogLogger gives the client a logger that writes to l, so what it logs
+// comes out in the program's own format and handler. Every entry is made safe
+// first, because what the client logs can come from the cluster: a message is cut
+// at 1 KiB, a field name at 64 bytes and a value at 256, all escaped (a newline is
+// \n, so text can't start a line of its own); at most 16 fields are kept, as text
+// (a map, a list or a struct is shown by its type, never opened); and nothing is
+// added, no caller, no stack. The handler's own level decides what is kept, so
+// nothing below it is even formatted. A handler that panics or returns an error
+// loses that entry quietly and does not stop the call that logged. The 16 fields
+// are shared by the logger's own (added with With) and the call's, the first ones
+// winning, so a logger with 16 fields of its own writes no others. A nil l is no
+// logger, as for [WithLogger].
+//
+// What the client logs is still a client's: it can name an address or a key, so
+// choose the level of l with that in mind. See [WithLogger] for gRPC's own log,
+// which this does not cover.
+func WithSlogLogger(l *slog.Logger) DialOption {
+	return dialOptionFunc(func(s *dialSettings) { s.logger = slogLogger(l) })
+}
+
+// dialSettings is what the options of Dial set.
+type dialSettings struct {
+	logger *zap.Logger
+}
+
+// dialOptionFunc is a DialOption made of a function.
+type dialOptionFunc func(*dialSettings)
+
+func (f dialOptionFunc) applyDial(s *dialSettings) { f(s) }
 
 // A dialError is a failure to make the client, with a fixed reason.
 type dialError struct {

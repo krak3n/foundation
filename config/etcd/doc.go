@@ -34,4 +34,14 @@
 // than a host and a port. It limits what the client receives and sends, never
 // lets the cluster change where it goes, and says nothing on its own. The role
 // the client logs in as should be able to read the prefix and nothing else.
+//
+// Its log is the program's choice, as options of [Dial]: [WithSlogLogger] writes
+// it to a [log/slog] logger, with every entry escaped, cut and limited to 16
+// fields, and [WithLogger] gives the client a zap logger as it is, so what the
+// client says (addresses, keys, the text of a server's answer) goes there
+// unchanged. gRPC logs separately, through one logger for the whole process that
+// no option can set: a program sets it with grpclog.SetLoggerV2 early in main,
+// and the etcd client sets its own, which writes to the standard error, when the
+// environment variable ETCD_CLIENT_DEBUG is set, so a program that must not print
+// that calls grpclog.SetLoggerV2 itself (a call in main replaces it).
 package etcd
