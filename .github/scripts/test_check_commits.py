@@ -265,6 +265,22 @@ class Messages(unittest.TestCase):
         self.assertTrue(cc.check_title("feat: add a thing\nfix: another"))
         self.assertTrue(has(cc.check_title("feat: " + "x" * 5000), "72"))
 
+    def test_a_dependabot_title_may_be_longer_but_nothing_else_may(self):
+        long = "chore(deps): Bump google.golang.org/grpc from 1.83.2 to 1.85.0 in /config/etcd"
+        self.assertGreater(len(long), 72)
+        self.assertEqual(cc.check_title(long), [])
+
+        # Still bounded, and still a header.
+        self.assertTrue(has(cc.check_title("chore(deps): Bump " + "x" * 200), "120"))
+        self.assertTrue(cc.check_title("chore(deps): Bump a\nb"))
+
+        # The allowance is for the title only, and only for that form.
+        self.assertTrue(has(cc.check_message(long), "72"))
+        self.assertTrue(has(cc.check_header(long), "72"))
+        self.assertTrue(has(cc.check_title("chore(deps): bump " + "x" * 80), "72"))
+        self.assertTrue(has(cc.check_title("feat(deps): Bump " + "x" * 80), "72"))
+        self.assertTrue(has(cc.check_title("chore: Bump " + "x" * 80), "72"))
+
 
 class Hostile(unittest.TestCase):
     """What a pull request author controls: every message and the title."""
