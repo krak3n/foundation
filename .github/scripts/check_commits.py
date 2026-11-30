@@ -7,8 +7,8 @@
 
 release-please writes the changelog and picks the version from the commit messages, so
 each one must be `type(scope)!: subject`: a type and a scope from the lists below, a
-lowercase subject (Dependabot's `chore(deps): Bump ...` is the one exception) with no full stop, and a header of at most 72 characters. The title is
-held to the same form in case the pull request is squashed. A merge commit is refused:
+lowercase subject (Dependabot's `chore(deps): Bump ...` is the one exception) with no full stop, and a header of at most 72 characters (a Dependabot title, which grows with
+the module's path, may be 120). The title is held to the same form in case the pull request is squashed. A merge commit is refused:
 rebase onto main instead.
 
 Everything here is attacker-influenced text, since anyone who can open a pull request
@@ -33,6 +33,13 @@ SCOPES = ("internal", "config", "watch", "interrupt", "http", "yaml", "etcd", "e
 
 # Bounds, so that a hostile history can't make the check run long or use much memory.
 MAX_HEADER = 72
+
+# A pull request title that Dependabot writes ("chore(deps): Bump <module> from <v> to
+# <v> in <dir>") grows with the module's path, so it may be longer. Only the title: the
+# commits are still held to MAX_HEADER, and a title never becomes a commit message, as
+# a squash is not used (see CLAUDE.md, "Pull requests").
+MAX_DEPENDABOT_TITLE = 120
+DEPENDABOT_TITLE = "chore(deps): Bump "
 MAX_MESSAGE = 4096
 MAX_COMMITS = 1000
 MAX_OUTPUT = 16 << 20
@@ -64,10 +71,10 @@ def unsafe(ch: str, allowed: str = "") -> bool:
     return category[0] in "CZ"
 
 
-def check_header(header: str) -> list[str]:
+def check_header(header: str, limit: int = MAX_HEADER) -> list[str]:
     """The problems with a header (the first line of a message, or a title)."""
-    if len(header) > MAX_HEADER:
-        return [f"the header is longer than {MAX_HEADER} characters"]
+    if len(header) > limit:
+        return [f"the header is longer than {limit} characters"]
 
     if any(unsafe(ch) for ch in header):
         return ["the header has a character that is not allowed (a control, format or separator character)"]
@@ -107,6 +114,9 @@ def check_header(header: str) -> list[str]:
 
 def check_title(title: str) -> list[str]:
     """The problems with a pull request title."""
+    if title.startswith(DEPENDABOT_TITLE):
+        return check_header(title, MAX_DEPENDABOT_TITLE)
+
     return check_header(title)
 
 
