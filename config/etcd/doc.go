@@ -21,6 +21,13 @@
 // of at most MaxCheckKeys, reported relative to the prefix, so "svc/adrr". The
 // role that reads must be allowed to read the whole range under the root.
 //
+// [Provider.Trigger] watches the same range, so that a program starts again when a key
+// under its function changes (f.Watch(remote.Trigger(f)), before the configuration is
+// loaded). It says only that something changed, never what: the program loads afresh.
+// It is made again from where it was when the connection is lost, and the program is
+// never stopped for it; if what happened in the gap can't be known, that is a restart
+// too.
+//
 // The client is made with [Dial], which refuses what would make it unsafe: no TLS
 // (a cluster on this machine may be reached in plain text, if asked), TLS that
 // does not verify the cluster, a login without TLS, an endpoint that says more
