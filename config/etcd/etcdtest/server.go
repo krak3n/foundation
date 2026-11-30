@@ -34,9 +34,14 @@ import (
 // A Call is a request the server received: the gRPC method, such as
 // "/etcdserverpb.KV/Range", and the request message (an
 // *etcdserverpb.RangeRequest, *etcdserverpb.TxnRequest and so on).
+//
+// For a watch, each create request of a stream is a call of its own: the method is
+// "/etcdserverpb.Watch/Watch" and the request is the *etcdserverpb.WatchCreateRequest.
+// Metadata is what the client sent along (the headers, such as "hasleader").
 type Call struct {
-	Method  string
-	Request any
+	Method   string
+	Request  any
+	Metadata metadata.MD
 }
 
 // An Option changes a [Server].
@@ -51,6 +56,14 @@ type Option interface {
 // then, as it holds nothing the answers come from.
 func WithKV(kv etcdserverpb.KVServer) Option {
 	return optionFunc(func(s *Server) { s.kv = kv })
+}
+
+// WithWatch makes the server answer watch streams with w instead of its own, so that
+// a test can send what no honest server would: a revision that goes backwards, a
+// message that is far too large, a flood. What the clients send is still recorded.
+// [Server.Watchers], [Server.Compact] and [Server.Disconnect] are of no use then.
+func WithWatch(w etcdserverpb.WatchServer) Option {
+	return optionFunc(func(s *Server) { s.watch = w })
 }
 
 // WithPlaintext makes the server speak plain text instead of TLS, on loopback,
@@ -75,7 +88,9 @@ type Server struct {
 	cert tls.Certificate
 	pool *x509.CertPool
 
-	kv etcdserverpb.KVServer
+	kv    etcdserverpb.KVServer
+	watch etcdserverpb.WatchServer
+	hub   *hub
 
 	plain                 bool
 	user, password, token string
@@ -101,6 +116,8 @@ func NewServer(tb testing.TB, opts ...Option) *Server {
 
 	s := &Server{lis: lis, cert: cert, pool: pool, store: newStore()}
 	s.kv = s.store
+	s.hub = newHub(s.store)
+	s.watch = s.hub
 
 	for _, opt := range opts {
 		if opt != nil {
@@ -108,7 +125,10 @@ func NewServer(tb testing.TB, opts ...Option) *Server {
 		}
 	}
 
-	opts2 := []grpc.ServerOption{grpc.ChainUnaryInterceptor(s.record, s.authorise)}
+	opts2 := []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(s.record, s.authorise),
+		grpc.ChainStreamInterceptor(s.recordStream, s.authoriseStream),
+	}
 	if !s.plain {
 		opts2 = append(opts2, grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})))
 	}
@@ -116,6 +136,7 @@ func NewServer(tb testing.TB, opts ...Option) *Server {
 	s.srv = grpc.NewServer(opts2...)
 
 	etcdserverpb.RegisterKVServer(s.srv, s.kv)
+	etcdserverpb.RegisterWatchServer(s.srv, s.watch)
 
 	if s.token != "" {
 		etcdserverpb.RegisterAuthServer(s.srv, authServer{s: s})
@@ -199,6 +220,20 @@ func (s *Server) Delete(key string) { s.store.delete(key) }
 // something raises by one.
 func (s *Server) Revision() int64 { return s.store.revision() }
 
+// Compact forgets the history before rev: a watch that asks to start below it is
+// canceled with the revision it must start from, as etcd does after a compaction.
+// What is there is not changed.
+func (s *Server) Compact(rev int64) { s.store.compact(rev) }
+
+// Disconnect ends every watch stream with an error that a client retries
+// (Unavailable), as when a connection is lost or a member restarts. The server goes
+// on serving, and a new stream is served.
+func (s *Server) Disconnect() { s.hub.disconnect() }
+
+// Watchers is how many watches are being served now, each created and not yet
+// canceled or ended.
+func (s *Server) Watchers() int { return s.hub.count() }
+
 // Calls returns the requests received so far, oldest first.
 func (s *Server) Calls() []Call {
 	s.mu.Lock()
@@ -223,10 +258,57 @@ func (s *Server) authorise(ctx context.Context, req any, info *grpc.UnaryServerI
 // record keeps every call, before it is answered.
 func (s *Server) record(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 	s.mu.Lock()
-	s.calls = append(s.calls, Call{Method: info.FullMethod, Request: req})
+	s.calls = append(s.calls, Call{Method: info.FullMethod, Request: req, Metadata: incoming(ctx)})
 	s.mu.Unlock()
 
 	return next(ctx, req)
+}
+
+// authoriseStream refuses a stream without the token when the server asks for a login.
+func (s *Server) authoriseStream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, next grpc.StreamHandler) error {
+	if s.token != "" {
+		if md, ok := metadata.FromIncomingContext(ss.Context()); !ok || !slices.Contains(md.Get("token"), s.token) {
+			return status.Error(codes.Unauthenticated, "etcdserver: invalid auth token")
+		}
+	}
+
+	return next(srv, ss)
+}
+
+// recordStream keeps the create requests of a watch stream as they arrive.
+func (s *Server) recordStream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, next grpc.StreamHandler) error {
+	return next(srv, &recordingStream{ServerStream: ss, s: s, method: info.FullMethod})
+}
+
+// A recordingStream records what is received on it.
+type recordingStream struct {
+	grpc.ServerStream
+
+	s      *Server
+	method string
+}
+
+func (r *recordingStream) RecvMsg(m any) error {
+	if err := r.ServerStream.RecvMsg(m); err != nil {
+		return err
+	}
+
+	if req, ok := m.(*etcdserverpb.WatchRequest); ok {
+		if create := req.GetCreateRequest(); create != nil {
+			r.s.mu.Lock()
+			r.s.calls = append(r.s.calls, Call{Method: r.method, Request: create, Metadata: incoming(r.ServerStream.Context())})
+			r.s.mu.Unlock()
+		}
+	}
+
+	return nil
+}
+
+// incoming is a copy of the metadata of a call.
+func incoming(ctx context.Context) metadata.MD {
+	md, _ := metadata.FromIncomingContext(ctx)
+
+	return md.Copy()
 }
 
 // authServer answers the login.
@@ -294,14 +376,17 @@ func newCertificate() (tls.Certificate, *x509.CertPool, error) {
 type store struct {
 	etcdserverpb.UnimplementedKVServer
 
-	mu   sync.Mutex
-	rev  int64
-	data map[string][]byte
-	mod  map[string]int64
+	mu        sync.Mutex
+	rev       int64
+	compacted int64
+	data      map[string][]byte
+	mod       map[string]int64
+	history   []*mvccpb.Event // every change, in order of revision
+	changed   chan struct{}   // closed, and replaced, whenever something changes
 }
 
 func newStore() *store {
-	return &store{rev: 1, data: map[string][]byte{}, mod: map[string]int64{}}
+	return &store{rev: 1, data: map[string][]byte{}, mod: map[string]int64{}, changed: make(chan struct{})}
 }
 
 // Range answers a read.
@@ -378,6 +463,27 @@ func (st *store) putLocked(key string, value []byte) {
 	st.rev++
 	st.data[key] = bytes.Clone(value)
 	st.mod[key] = st.rev
+
+	st.history = append(st.history, &mvccpb.Event{
+		Type: mvccpb.PUT,
+		Kv:   &mvccpb.KeyValue{Key: []byte(key), Value: bytes.Clone(value), ModRevision: st.rev, CreateRevision: st.rev, Version: 1},
+	})
+
+	st.notifyLocked()
+}
+
+// notifyLocked wakes everything that waits for a change.
+func (st *store) notifyLocked() {
+	close(st.changed)
+
+	st.changed = make(chan struct{})
+}
+
+func (st *store) compact(rev int64) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	st.compacted = max(st.compacted, rev)
 }
 
 func (st *store) delete(key string) {
@@ -390,16 +496,24 @@ func (st *store) delete(key string) {
 func (st *store) deleteLocked(key, end string) int64 {
 	var n int64
 
-	for _, k := range st.match(key, end) {
+	keys := st.match(key, end)
+	if len(keys) == 0 {
+		return 0
+	}
+
+	// All of them go at one revision, as in etcd.
+	st.rev++
+
+	for _, k := range keys {
 		delete(st.data, k)
 		delete(st.mod, k)
+
+		st.history = append(st.history, &mvccpb.Event{Type: mvccpb.DELETE, Kv: &mvccpb.KeyValue{Key: []byte(k), ModRevision: st.rev}})
 
 		n++
 	}
 
-	if n > 0 {
-		st.rev++
-	}
+	st.notifyLocked()
 
 	return n
 }
