@@ -14,6 +14,16 @@
 // When you are done, "make etcd-down" from the repository root stops and removes the
 // container.
 //
+// To see it follow etcd, run the same command with ETCD_WATCH=1 added. It stays
+// running, and in another terminal, from the repository root:
+//
+//	make etcd-put KEY=/config/shop/api/region VALUE=us-east
+//
+// A change to a key under /config/shop/ restarts the program, which loads again. The
+// new configuration is checked first: with a misspelt key or a bad value it says
+// "restart rejected" and carries on as it was. Losing etcd does not stop it. Ctrl-C
+// does.
+//
 // A key is /config/<function path>/<field>: the function here is "shop" then "api",
 // so the address is /config/shop/api/addr. A misspelt key under /config/shop/
 // (strict mode) stops the program, and so does an etcd that can't be read: it never
@@ -27,6 +37,7 @@
 //	                cluster's certificate (the system's roots when it is not set)
 //	ETCD_PREFIX     where the keys are (default /config)
 //	ETCD_PLAINTEXT  1 for a cluster on this machine without TLS (loopback only)
+//	ETCD_WATCH      1 to stay running and restart when a key changes
 //
 // For a cluster that wants a login, give Dial a Username and Password that you read
 // from a file the way env:",file" does; they need TLS, and are not read here so
@@ -50,6 +61,7 @@ import (
 	"go.krak3n.dev/foundation"
 	"go.krak3n.dev/foundation/config/etcd"
 	"go.krak3n.dev/foundation/config/json"
+	"go.krak3n.dev/foundation/interrupt"
 )
 
 // maxCAFile is the largest authority file that is read. A real one is a few
@@ -66,16 +78,31 @@ type Config struct {
 }
 
 func main() {
+	// Read first, so that a mistake is refused before etcd is asked for anything.
+	watch, err := watching(os.LookupEnv)
+	if err != nil {
+		refuse(err)
+	}
+
 	client, prefix, err := connect(os.LookupEnv)
 	if err != nil {
-		// Only fixed reasons: what was set is never repeated.
-		slog.Error("etcd is not set up", slog.String("err", err.Error()))
-		os.Exit(1)
+		refuse(err)
 	}
 
 	defer func() { _ = client.Close() }()
 
+	remote := etcd.New(client, prefix)
+
 	foundation.Run("shop", func(f *foundation.F) {
+		if watch {
+			// Started first, so stopped last: Ctrl-C ends a program that stays running.
+			interrupt.Signals(f)
+
+			// Here, and before anything is loaded, so that no change is missed. In
+			// "api" it would keep that function, and so startup, from finishing.
+			f.Watch(remote.Trigger(f))
+		}
+
 		f.Run("api", func(f *foundation.F) {
 			// These are the defaults: each layer above changes them.
 			cfg := Config{Addr: "127.0.0.1:8080", Timeout: 30 * time.Second}
@@ -93,12 +120,31 @@ func main() {
 		// The lowest layer: the file the operator names (none when it is not set).
 		foundation.WithDocumentConfig(json.FileFromEnv("EXAMPLE_CONFIG")),
 		// Above the file, below the environment.
-		foundation.WithRemoteConfig(etcd.New(client, prefix)),
+		foundation.WithRemoteConfig(remote),
 		// The highest layer, and --dry-run.
 		foundation.WithArgs(os.Args[1:]),
 		// A key in etcd or in the file that nothing reads is a mistake.
 		foundation.WithStrictConfig(),
 	)
+}
+
+// refuse ends the program because it was set up wrongly.
+func refuse(err error) {
+	// Only fixed reasons: what was set is never repeated.
+	slog.Error("etcd is not set up", slog.String("err", err.Error()))
+	os.Exit(1)
+}
+
+// watching reports whether ETCD_WATCH asks the program to follow etcd.
+func watching(lookup func(string) (string, bool)) (bool, error) {
+	switch v, _ := lookup("ETCD_WATCH"); v {
+	case "":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, errors.New("ETCD_WATCH must be 1 or not set")
+	}
 }
 
 // connect makes the client from the environment. It returns only fixed reasons.
