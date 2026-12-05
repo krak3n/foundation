@@ -48,6 +48,10 @@ class Headers(unittest.TestCase):
             "chore: init",
             "revert: undo the cooldown",
             "style: format the examples",
+            "deps: update foundation to v0.2.0",
+            "deps!: update foundation to v1.0.0",
+            "deps(etcd): update the client",
+            "deps: Bump google.golang.org/grpc from 1.85.0 to 1.86.0 in /config/etcd",
             "feat(config): add the env provider",
             "fix(http): refuse a bad address",
             "feat(internal): add safetext",
@@ -97,6 +101,11 @@ class Headers(unittest.TestCase):
             "chore(config): Bump actions/checkout": ("lowercase",),
             "fix(deps): Bump actions/checkout": ("lowercase",),
             "feat(deps): Bump actions/checkout": ("lowercase",),
+            "deps(etcd): Bump google.golang.org/grpc": ("lowercase",),
+            "deps(deps): Bump actions/checkout": ("lowercase",),
+            "dep: update foundation": ("type",),
+            "Deps: update foundation": ("type",),
+            "bump: update foundation": ("type",),
             "feat: Éclair": ("lowercase",),
             "feat: add a thing.": ("full stop",),
             "feat: add a thing...": ("full stop",),
@@ -154,7 +163,7 @@ class Headers(unittest.TestCase):
                     self.assertTrue(cc.check_header(header), "was accepted")
 
     def test_the_rules_hold_for_every_combination(self):
-        types = [("feat", True), ("fix", True), ("chore", True), ("feature", False), ("Feat", False), ("", False)]
+        types = [("feat", True), ("fix", True), ("chore", True), ("deps", True), ("feature", False), ("Feat", False), ("", False)]
         scopes = [("", True), ("(config)", True), ("(deps)", True), ("(nope)", False), ("()", False)]
         bangs = [("", True), ("!", True), ("!!", False)]
         subjects = [("add it", True), ("Add it", False), ("add it.", False), ("", False), ("add  it", True)]
@@ -165,8 +174,9 @@ class Headers(unittest.TestCase):
                     for (j, j_ok) in subjects:
                         header = f"{t}{s}{b}: {j}"
 
-                        # Dependabot writes "chore(deps): Bump ...", so a capital is allowed there.
-                        capital_ok = j == "Add it" and t == "chore" and s == "(deps)"
+                        # Dependabot writes "chore(deps): Bump ...", and "deps: Bump ..." for a
+                        # provider module, so a capital is allowed in those two.
+                        capital_ok = j == "Add it" and (t, s) in (("chore", "(deps)"), ("deps", ""))
 
                         with self.subTest(header):
                             got = cc.check_header(header) == []
@@ -182,10 +192,18 @@ class Headers(unittest.TestCase):
         for scope in cc.SCOPES:
             self.assertIn(f"`{scope}`", line, scope)
 
+    def test_the_types_are_all_in_the_docs(self):
+        claude = (REPO / "CLAUDE.md").read_text()
+        line = next(l for l in claude.splitlines() if l.startswith("- **Conventional commits.**"))
+        types = line[line.index("a type from") : line.index("an optional scope")]
+
+        for kind in cc.TYPES:
+            self.assertIn(f"`{kind}`", types, kind)
+
     def test_the_lists_are_what_the_docs_say(self):
         self.assertEqual(
             set(cc.TYPES),
-            {"feat", "fix", "docs", "test", "refactor", "perf", "ci", "build", "chore", "revert", "style"},
+            {"feat", "fix", "docs", "test", "refactor", "perf", "ci", "build", "chore", "revert", "style", "deps"},
         )
         self.assertEqual(
             set(cc.SCOPES),
@@ -281,6 +299,18 @@ class Messages(unittest.TestCase):
         self.assertTrue(has(cc.check_title("feat(deps): Bump " + "x" * 80), "72"))
         self.assertTrue(has(cc.check_title("chore: Bump " + "x" * 80), "72"))
 
+    def test_a_dependabot_title_for_a_provider_module_may_be_longer_too(self):
+        long = "deps: Bump go.etcd.io/etcd/client/v3 from 3.7.4 to 3.7.5 in /config/etcd"
+        long += " in the grpc group"
+        self.assertGreater(len(long), 72)
+        self.assertEqual(cc.check_title(long), [])
+
+        self.assertTrue(has(cc.check_title("deps: Bump " + "x" * 200), "120"))
+        self.assertTrue(cc.check_title("deps: Bump a\nb"))
+        self.assertTrue(has(cc.check_message(long), "72"))
+        self.assertTrue(has(cc.check_title("deps: bump " + "x" * 80), "72"))
+        self.assertTrue(has(cc.check_title("deps(etcd): Bump " + "x" * 80), "72"))
+
 
 class Hostile(unittest.TestCase):
     """What a pull request author controls: every message and the title."""
@@ -326,21 +356,22 @@ class Hostile(unittest.TestCase):
     def test_what_is_accepted_is_well_formed(self):
         # The oracle: the form, written out again as a regular expression.
         form = re.compile(
-            r"(feat|fix|docs|test|refactor|perf|ci|build|chore|revert|style)"
+            r"(feat|fix|docs|test|refactor|perf|ci|build|chore|revert|style|deps)"
             r"(\((internal|config|watch|interrupt|http|yaml|etcd|examples|deps)\))?!?: "
             r"[^\sA-Z][^\n]*",
             re.ASCII | re.DOTALL,
         )
-        deps = re.compile(r"chore\(deps\)!?: [^\s][^\n]*", re.ASCII | re.DOTALL)
+        deps = re.compile(r"(chore\(deps\)|deps)!?: [^\s][^\n]*", re.ASCII | re.DOTALL)
         rng = random.Random(11)
-        pieces = ["feat", "fix", "chore", "(config)", "(deps)", "(x)", "!", ": ", ":", " ", "add", "Add", "it", ".", "日本", "\t", "‮"]
+        pieces = ["feat", "fix", "chore", "deps", "(config)", "(deps)", "(x)", "!", ": ", ":", " ", "add", "Add", "it", ".", "日本", "\t", "‮"]
 
         for _ in range(20000):
             header = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 9)))
 
             if cc.check_header(header) == []:
-                # Only Dependabot's chore(deps) may start its subject with a capital.
-                self.assertTrue((deps if header.startswith("chore(deps)") else form).fullmatch(header), repr(header))
+                # Only Dependabot's two forms may start their subject with a capital.
+                dependabot = header.startswith(("chore(deps)", "deps:", "deps!:"))
+                self.assertTrue((deps if dependabot else form).fullmatch(header), repr(header))
                 self.assertLessEqual(len(header), 72)
                 self.assertFalse(header.endswith("."))
                 self.assertTrue(header.isprintable())
