@@ -21,8 +21,9 @@
 //
 // A change to a key under /config/shop/ restarts the program, which loads again. The
 // new configuration is checked first: with a misspelt key or a bad value it says
-// "restart rejected" and carries on as it was. Losing etcd does not stop it. Ctrl-C
-// does.
+// "restart rejected" and carries on as it was. Losing etcd while it runs does not
+// stop it. (If etcd goes away between that check and the new start, the new start
+// can't read it, and the program stops.) Ctrl-C ends it.
 //
 // A key is /config/<function path>/<field>: the function here is "shop" then "api",
 // so the address is /config/shop/api/addr. A misspelt key under /config/shop/
@@ -38,10 +39,15 @@
 //	ETCD_PREFIX     where the keys are (default /config)
 //	ETCD_PLAINTEXT  1 for a cluster on this machine without TLS (loopback only)
 //	ETCD_WATCH      1 to stay running and restart when a key changes
+//	ETCD_CERT_FILE  a PEM client certificate, if the cluster asks for one, and
+//	ETCD_KEY_FILE   its key (both or neither)
+//	ETCD_USERNAME   the user to log in as, if the cluster asks for a login, and
+//	ETCD_PASSWORD_FILE  a file that holds the password (or ETCD_PASSWORD)
 //
-// For a cluster that wants a login, give Dial a Username and Password that you read
-// from a file the way env:",file" does; they need TLS, and are not read here so
-// that there is no secret to copy to the wrong place.
+// A certificate and a login need TLS. The CA, certificate, key and password files,
+// the directories that hold them and the ones their links lead to must not be
+// writable by group or others. A volume mounted for all to write (as a Kubernetes
+// ConfigMap may be) is refused: mount a Secret instead.
 //
 // Nothing here listens on a port: it loads its configuration and logs it.
 package main
@@ -53,20 +59,27 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"go.krak3n.dev/foundation"
+	"go.krak3n.dev/foundation/config/env"
 	"go.krak3n.dev/foundation/config/etcd"
 	"go.krak3n.dev/foundation/config/json"
 	"go.krak3n.dev/foundation/interrupt"
 )
 
-// maxCAFile is the largest authority file that is read. A real one is a few
-// kilobytes.
-const maxCAFile = 1 << 20
+// maxPEMFile is the largest certificate or key file that is read. A real one is a
+// few kilobytes.
+const maxPEMFile = 1 << 20
+
+// defaultPrefix is where the keys are unless ETCD_PREFIX says otherwise.
+const defaultPrefix = "/config"
 
 // Config is what the "api" function loads. A field is named once, in its config tag,
 // and that is its key in the file and in etcd; flag makes it a flag too.
@@ -77,6 +90,13 @@ type Config struct {
 	Timeout time.Duration `config:"timeout" flag:"timeout"`
 }
 
+// A login is what logs in to a cluster that asks for it. The env provider reads
+// it, so the password can come from a file: ETCD_PASSWORD_FILE.
+type login struct {
+	Username string `env:"USERNAME"`
+	Password string `env:"PASSWORD,file"`
+}
+
 func main() {
 	// Read first, so that a mistake is refused before etcd is asked for anything.
 	watch, err := watching(os.LookupEnv)
@@ -84,12 +104,21 @@ func main() {
 		refuse(err)
 	}
 
-	client, prefix, err := connect(os.LookupEnv)
-	if err != nil {
-		refuse(err)
+	// Help says where each field is read from and reads nothing, so nothing is
+	// connected to, or logged in to, for it.
+	var client *clientv3.Client
+
+	prefix := defaultPrefix
+
+	if !asksForHelp(os.Args[1:]) {
+		if client, prefix, err = connect(os.LookupEnv); err != nil {
+			refuse(err)
+		}
 	}
 
-	defer func() { _ = client.Close() }()
+	if client != nil {
+		defer func() { _ = client.Close() }()
+	}
 
 	remote := etcd.New(client, prefix)
 
@@ -109,6 +138,8 @@ func main() {
 
 			f.Load(&cfg)
 
+			// None of these is a secret, so the example can show them. Don't log your
+			// own configuration.
 			f.Log().Info("loaded",
 				slog.String("name", cfg.Name),
 				slog.String("region", cfg.Region),
@@ -147,6 +178,11 @@ func watching(lookup func(string) (string, bool)) (bool, error) {
 	}
 }
 
+// asksForHelp reports whether the arguments ask for help.
+func asksForHelp(args []string) bool {
+	return slices.Contains(args, "--help") || slices.Contains(args, "-h")
+}
+
 // connect makes the client from the environment. It returns only fixed reasons.
 func connect(lookup func(string) (string, bool)) (*clientv3.Client, string, error) {
 	endpoints, ok := lookup("ETCD_ENDPOINTS")
@@ -154,7 +190,7 @@ func connect(lookup func(string) (string, bool)) (*clientv3.Client, string, erro
 		return nil, "", errors.New("ETCD_ENDPOINTS is not set")
 	}
 
-	prefix := "/config"
+	prefix := defaultPrefix
 	if v, ok := lookup("ETCD_PREFIX"); ok && v != "" {
 		prefix = v
 	}
@@ -170,20 +206,43 @@ func connect(lookup func(string) (string, bool)) (*clientv3.Client, string, erro
 	}
 
 	caFile, _ := lookup("ETCD_CA_FILE")
+	certFile, _ := lookup("ETCD_CERT_FILE")
+	keyFile, _ := lookup("ETCD_KEY_FILE")
 
 	switch {
-	case cfg.Plaintext && caFile != "":
-		return nil, "", errors.New("ETCD_CA_FILE can't be used with ETCD_PLAINTEXT")
+	case cfg.Plaintext && (caFile != "" || certFile != "" || keyFile != ""):
+		return nil, "", errors.New("the certificate files can't be used with ETCD_PLAINTEXT")
 	case !cfg.Plaintext:
 		roots, err := authority(caFile)
 		if err != nil {
 			return nil, "", err
 		}
 
+		certs, err := certificate(certFile, keyFile)
+		if err != nil {
+			return nil, "", err
+		}
+
 		// Verified, as Dial requires: the cluster's certificate must chain to
 		// the roots (the system's when roots is nil).
-		cfg.TLS = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		cfg.TLS = &tls.Config{RootCAs: roots, Certificates: certs, MinVersion: tls.VersionTLS12}
 	}
+
+	// The password file is held to the rule of the other files before it is read.
+	if file, _ := lookup("ETCD_PASSWORD_FILE"); file != "" {
+		if _, err := trusted("ETCD_PASSWORD_FILE", file); err != nil {
+			return nil, "", err
+		}
+	}
+
+	// ETCD_USERNAME, and ETCD_PASSWORD or ETCD_PASSWORD_FILE. Its errors name the
+	// variable, never what it held. Dial wants both or neither.
+	var who login
+	if err := env.New(env.WithLookup(lookup)).Unmarshal([]string{"etcd"}, &who); err != nil {
+		return nil, "", err
+	}
+
+	cfg.Username, cfg.Password = who.Username, who.Password
 
 	client, err := etcd.Dial(cfg)
 	if err != nil {
@@ -194,31 +253,15 @@ func connect(lookup func(string) (string, bool)) (*clientv3.Client, string, erro
 }
 
 // authority reads the PEM file that holds the cluster's authority. An empty path is
-// the system's roots (nil). The file must be a regular file (opening a pipe would
-// wait for a writer) of at most maxCAFile bytes with a certificate in it, and the
-// reasons never say the path or what is in it. A path that is swapped for a pipe
-// between the check and the open would still block, but whoever can do that can
-// replace the certificate itself, which is worse, so the file and its directory
-// must be ones only the operator can write.
+// the system's roots (nil).
 func authority(path string) (*x509.CertPool, error) {
 	if path == "" {
 		return nil, nil
 	}
 
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("ETCD_CA_FILE is not a file that can be read")
-	}
-
-	f, err := os.Open(path)
+	data, err := trusted("ETCD_CA_FILE", path)
 	if err != nil {
-		return nil, errors.New("ETCD_CA_FILE is not a file that can be read")
-	}
-
-	defer func() { _ = f.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(f, maxCAFile+1))
-	if err != nil || len(data) > maxCAFile {
-		return nil, errors.New("ETCD_CA_FILE can't be read or is too large")
+		return nil, err
 	}
 
 	pool := x509.NewCertPool()
@@ -227,4 +270,91 @@ func authority(path string) (*x509.CertPool, error) {
 	}
 
 	return pool, nil
+}
+
+// certificate reads the client's certificate and key, which are given together or
+// not at all.
+func certificate(certPath, keyPath string) ([]tls.Certificate, error) {
+	if certPath == "" && keyPath == "" {
+		return nil, nil
+	}
+
+	if certPath == "" || keyPath == "" {
+		return nil, errors.New("give both ETCD_CERT_FILE and ETCD_KEY_FILE, or neither")
+	}
+
+	cert, err := trusted("ETCD_CERT_FILE", certPath)
+	if err != nil {
+		return nil, err
+	}
+
+	key, err := trusted("ETCD_KEY_FILE", keyPath)
+	if err != nil {
+		return nil, err
+	}
+
+	pair, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, errors.New("ETCD_CERT_FILE and ETCD_KEY_FILE are not a certificate and its key")
+	}
+
+	return []tls.Certificate{pair}, nil
+}
+
+// trusted reads a file that decides whom the program trusts, or who it is. It must
+// be a regular file (opening a pipe would wait for a writer) of at most maxPEMFile
+// bytes, and neither it, its directory nor the directory a link leads to may be
+// writable by group or others (a sticky directory, as a mounted secret has, is
+// fine). The reasons name the variable, never the path or what is in it.
+func trusted(variable, path string) ([]byte, error) {
+	unreadable := errors.New(variable + " is not a file that can be read")
+
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, unreadable
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, unreadable
+	}
+
+	defer func() { _ = f.Close() }()
+
+	// What was opened is checked, not what the path named a moment ago.
+	file, err := f.Stat()
+	if err != nil || !file.Mode().IsRegular() {
+		return nil, unreadable
+	}
+
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, unreadable
+	}
+
+	loose := open(file.Mode())
+
+	for _, name := range []string{filepath.Dir(path), filepath.Dir(target)} {
+		dir, err := os.Stat(name)
+		if err != nil {
+			return nil, unreadable
+		}
+
+		loose = loose || open(dir.Mode()) && dir.Mode()&os.ModeSticky == 0
+	}
+
+	if loose {
+		return nil, errors.New(variable + " or its directory can be written by others")
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxPEMFile+1))
+	if err != nil || len(data) > maxPEMFile {
+		return nil, errors.New(variable + " can't be read or is too large")
+	}
+
+	return data, nil
+}
+
+// open reports whether group or others may write. Windows has no such bits.
+func open(mode os.FileMode) bool {
+	return runtime.GOOS != "windows" && mode.Perm()&0o022 != 0
 }

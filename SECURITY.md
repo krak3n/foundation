@@ -34,6 +34,31 @@ the library treats as trusted (see "Security" in CONFIG.md for what that means f
 - The release pull requests are made with a short lived token from a GitHub App (so that they run
   CI), whose key is used by no other workflow: see "The release App" below.
 
+## Using the etcd provider (`config/etcd`)
+
+Whoever can write the keys a service reads chooses its configuration, so treat write access to
+etcd as access to the service.
+
+- Make the client with `etcd.Dial`. It requires TLS that verifies the cluster, sends no login
+  without TLS, uses no proxy and never lets the cluster change where it connects. A client you
+  make yourself has only what you give it.
+- Give each service a user that can read its own keys and nothing else. The strict check and the
+  watch read the names under `<prefix>/<root>/`, so allow that range:
+
+  ```sh
+  etcdctl role add shop-reader
+  etcdctl role grant-permission shop-reader --prefix=true read /config/shop/
+  etcdctl user add shop
+  etcdctl user grant-role shop shop-reader
+  ```
+
+- Keep passwords and keys in files only the service can read. A client keeps its password to log
+  in again, so never print the client.
+- `make etcd-up` is a development cluster with no login and no TLS. It is published on
+  `127.0.0.1`, but other containers, and possibly a web page in a local browser, can reach it.
+- The watch finds a cluster restored from an older snapshot, unless it has already been written
+  past what the service last saw. Restart services after a restore.
+
 ## Maintainers: settings that are not in the repository
 
 These are repository settings, so they can't be checked in. Before the repository is made public:

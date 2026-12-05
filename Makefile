@@ -56,12 +56,16 @@ test:
 # One node in a container with no login and no TLS, so the port is published on
 # 127.0.0.1 and nowhere else. COMPACTION=1 turns on aggressive compaction, to try a
 # watch that falls behind. The image is pinned by digest in the Dockerfile, which is
-# sent on standard input so that nothing else is copied into the build. KEY, VALUE and
-# KEYS go into single quotes, so they must not contain one (it is your own command
-# line). ETCD_NAME is the container and the image tag, so lower case.
+# sent on standard input so that nothing else is copied into the build. Other containers
+# on this machine's Docker network can reach it too, and so may a web page in a local
+# browser through etcd's HTTP gateway: put nothing in it that matters. KEY, VALUE and
+# KEYS are taken as typed (make expands nothing in them) and go into single quotes, so
+# they must not contain one. ETCD_NAME is the container and the image tag, so lower case.
 ETCD_NAME ?= foundation-etcd-example
 # What etcd-get lists. Not ETCD_PREFIX, which the example reads from the environment.
 KEYS ?= /config/
+# make would expand a $ in these as it exports them.
+unexport KEY VALUE KEYS
 
 .PHONY: etcd-up
 etcd-up:
@@ -79,12 +83,12 @@ etcd-down:
 # make etcd-put KEY=/config/shop/api/region VALUE=eu-west
 .PHONY: etcd-put
 etcd-put:
-	@test -n '$(KEY)' || { echo 'usage: make etcd-put KEY=/config/shop/api/region VALUE=eu-west'; exit 2; }
-	docker exec $(ETCD_NAME) etcdctl put -- '$(KEY)' '$(VALUE)'
+	@test -n '$(value KEY)' || { echo 'usage: make etcd-put KEY=/config/shop/api/region VALUE=eu-west'; exit 2; }
+	docker exec $(ETCD_NAME) etcdctl put -- '$(value KEY)' '$(value VALUE)'
 
 .PHONY: etcd-get
 etcd-get:
-	docker exec $(ETCD_NAME) etcdctl get --prefix -- '$(KEYS)'
+	docker exec $(ETCD_NAME) etcdctl get --prefix -- '$(value KEYS)'
 
 # The release tooling: the scripts that write a release tag into versions.yaml and move
 # the provider modules to it, the checkers that keep the workflows and the release files from
