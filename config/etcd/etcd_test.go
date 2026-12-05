@@ -283,8 +283,8 @@ func TestDescribeSaysWhereWithoutLooking(t *testing.T) {
 	}
 
 	want := []config.FieldKey{
-		{Field: "Addr", Key: "/p/svc/http/server/addr", Provider: "etcd", Help: "where to listen", Type: "string"},
-		{Field: "TLS.CertFile", Key: "/p/svc/http/server/tls/cert_file", Provider: "etcd", Type: "string"},
+		{Field: "Addr", Key: "svc/http/server/addr", Provider: "etcd", Help: "where to listen", Type: "string"},
+		{Field: "TLS.CertFile", Key: "svc/http/server/tls/cert_file", Provider: "etcd", Type: "string"},
 	}
 
 	if !reflect.DeepEqual(keys, want) {
@@ -427,7 +427,7 @@ func TestEveryProblemIsReportedWithItsKey(t *testing.T) {
 
 	err := p.Unmarshal([]string{"svc"}, &got)
 
-	for field, key := range map[string]string{"Port": "/p/svc/port", "Debug": "/p/svc/debug"} {
+	for field, key := range map[string]string{"Port": "svc/port", "Debug": "svc/debug"} {
 		fe := fieldError(err, field)
 		if fe == nil {
 			t.Errorf("no problem for %s: %v", field, err)
