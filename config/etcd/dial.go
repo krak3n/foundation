@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -14,6 +16,7 @@ import (
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -80,11 +83,13 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// String describes the settings without the password, in every verb and when the
-// value is inside another that fmt can reach (an exported field, a slice or a
-// map), and for an encoder (see MarshalText). A value held in an unexported field
-// is printed by fmt without calling a method, as any value is, so do not print a
-// struct that holds the settings like that.
+// String describes the settings without the login. With [Config.Format] that holds
+// for every verb and when the value is inside another that fmt can reach (an
+// exported field, a slice or a map), and for an encoder (see MarshalText). Some
+// things are out of reach, as fmt calls no method for them: a value held in an
+// unexported field of another struct, and the two mistakes that go vet reports,
+// %w outside an error and %p given a value that is not a pointer. Do not print
+// the settings any of those ways.
 func (c Config) String() string {
 	var b strings.Builder
 
@@ -109,7 +114,20 @@ func (c Config) String() string {
 	return b.String()
 }
 
-// GoString is String for %#v.
+// Format writes String whatever the verb and the flags (quoted for %q), as fmt
+// would otherwise print the fields for a verb it does not give to String, such as
+// %d.
+func (c Config) Format(f fmt.State, verb rune) {
+	s := c.String()
+	if verb == 'q' {
+		s = strconv.Quote(s)
+	}
+
+	// Nothing to do about a writer that fails: fmt reports it itself.
+	_, _ = io.WriteString(f, s)
+}
+
+// GoString is String, for a caller that asks for it by name.
 func (c Config) GoString() string { return c.String() }
 
 // MarshalText is String for an encoder, and for a [log/slog] handler, so that the
@@ -118,7 +136,8 @@ func (c Config) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
 
 // Dial makes a client for [New] that is safe to use with what a program holds:
 // it needs TLS that verifies the cluster (or Plaintext, to loopback only), sends
-// no login without TLS, never lets the cluster change where the client goes, has
+// no login without TLS, never lets the cluster or the environment change where the
+// client goes (no proxy is used, whatever HTTPS_PROXY says), has
 // a limit on what it receives and sends, notices a connection that died, and says
 // nothing on its own. A mistake in cfg is an error that says which setting, never
 // what it held.
@@ -176,6 +195,9 @@ func Dial(cfg Config, opts ...DialOption) (*clientv3.Client, error) {
 		Username:             cfg.Username,
 		Password:             cfg.Password,
 		Logger:               settings.logger,
+		// gRPC would take a proxy from the environment, which would choose the
+		// path to the cluster for the program.
+		DialOptions: []grpc.DialOption{grpc.WithNoProxy()},
 	})
 	if err != nil {
 		return nil, newDialError(err)
@@ -392,6 +414,10 @@ func endpoint(raw string, plaintext bool) (string, string) {
 			return "", "its address is not written as an address is"
 		}
 
+		if addr.Unmap().IsUnspecified() {
+			return "", "it is not the address of a machine"
+		}
+
 		if plaintext && !addr.IsLoopback() {
 			return "", "with Plaintext it must be a loopback IP address"
 		}
@@ -413,13 +439,6 @@ func endpoint(raw string, plaintext bool) (string, string) {
 // zero.
 func checkPort(port string) string {
 	n, err := strconv.ParseUint(port, 10, 16)
-
-	for i := range len(port) {
-		if port[i] < '0' || port[i] > '9' {
-			err = errors.New("not a number")
-		}
-	}
-
 	if err != nil || n == 0 || (len(port) > 1 && port[0] == '0') {
 		return "its port must be a number from 1 to 65535"
 	}
@@ -427,17 +446,27 @@ func checkPort(port string) string {
 	return ""
 }
 
+// number says whether the label is one a resolver would read as a number.
+func number(label string) bool {
+	if hex, ok := strings.CutPrefix(strings.ToLower(label), "0x"); ok {
+		return strings.Trim(hex, "0123456789abcdef") == ""
+	}
+
+	return strings.Trim(label, "0123456789") == ""
+}
+
 // hostname is a DNS name: labels of letters, digits and hyphens, none empty or
 // over 63 bytes, none starting or ending with a hyphen, at most 253 bytes in all,
-// and not ending in a number: "127.1" and "010.0.0.1" are not names, and the
-// system's resolver may read them as addresses, which is not what was written.
+// and not ending in a number, decimal or hexadecimal: "127.1", "010.0.0.1" and
+// "0x7f000001" are not names, and the system's resolver may read them as
+// addresses, which is not what was written.
 func hostname(host string) bool {
 	if host == "" || len(host) > 253 {
 		return false
 	}
 
 	labels := strings.Split(host, ".")
-	if last := labels[len(labels)-1]; strings.Trim(last, "0123456789") == "" {
+	if number(labels[len(labels)-1]) {
 		return false
 	}
 
