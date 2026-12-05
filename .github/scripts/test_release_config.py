@@ -14,6 +14,8 @@ import pathlib
 import re
 import unittest
 
+import check_commits
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 MODULE = "go.krak3n.dev/foundation"
 
@@ -141,6 +143,94 @@ class Components(unittest.TestCase):
                     text = (REPO / path / extra).read_text()
 
                     self.assertIn("x-release-please-version", text)
+
+
+class DependencyReleases(unittest.TestCase):
+    """A provider module is released when what it requires changes: the commit type `deps`
+    is shown in the changelog, which is what makes release-please release it. The commit
+    that the cascade makes also edits .release/versions.yaml, so the core has to leave
+    .release out, or each core release would make the next one, without end."""
+
+    # What release-please's own preset does when no list is given, and `deps`. Giving a list
+    # replaces the preset's, so every type has to be in it.
+    SHOWN = {
+        "feat": "Features",
+        "feature": "Features",
+        "fix": "Bug Fixes",
+        "perf": "Performance Improvements",
+        "revert": "Reverts",
+        "deps": "Dependencies",
+    }
+    HIDDEN = {"docs", "style", "chore", "refactor", "test", "build", "ci"}
+
+    def sections(self) -> list[dict]:
+        sections = CONFIG.get("changelog-sections")
+
+        self.assertIsNotNone(sections, "no changelog-sections, so `deps` releases nothing")
+
+        return sections
+
+    def test_these_types_make_a_release_and_no_others(self):
+        shown = {s["type"]: s["section"] for s in self.sections() if not s.get("hidden")}
+
+        self.assertEqual(shown, self.SHOWN)
+
+    def test_the_other_types_are_listed_and_hidden(self):
+        self.assertEqual({s["type"] for s in self.sections() if s.get("hidden") is True}, self.HIDDEN)
+
+    def test_each_type_is_listed_once_with_no_scope(self):
+        types = [s["type"] for s in self.sections()]
+
+        self.assertEqual(len(types), len(set(types)), types)
+
+        for section in self.sections():
+            self.assertNotIn("scope", section)
+            self.assertTrue(section.get("section"), section)
+
+    def test_every_type_a_commit_may_have_is_listed(self):
+        self.assertLessEqual(set(check_commits.TYPES), {s["type"] for s in self.sections()})
+
+    def test_no_component_has_a_list_of_its_own(self):
+        for path, package in CONFIG["packages"].items():
+            self.assertNotIn("changelog-sections", package, path)
+
+    def test_the_cascade_commit_is_not_a_core_release(self):
+        # release-please leaves a commit out of a component when every file it changes is
+        # under one of the component's exclude-paths.
+        excluded = CONFIG["packages"]["."].get("exclude-paths", [])
+        changed = [".release/versions.yaml"]
+        changed += [f"{d}/{name}" for d in MODULE_DIRS for name in ("go.mod", "go.sum")]
+
+        for file in changed:
+            with self.subTest(file):
+                self.assertTrue(any(file.startswith(p + "/") for p in excluded), "counts towards the core")
+
+    def test_nothing_else_is_left_out_of_the_core(self):
+        self.assertEqual(set(CONFIG["packages"]["."].get("exclude-paths", [])), {".release", *MODULE_DIRS})
+
+    def test_the_cascade_commits_and_titles_with_deps(self):
+        for key in ("commit-message", "title"):
+            with self.subTest(key):
+                found = re.findall(rf'(?m)^\s+{key}: "([^"\n]*)"\s*$', CASCADE)
+
+                self.assertEqual(found, ["deps: update foundation to ${{ env.TAG }}"])
+
+        header = "deps: update foundation to v100.100.100-rc.100"
+        self.assertEqual(check_commits.check_header(header), [])
+
+    def test_dependabot_releases_a_provider_for_its_dependencies_and_nothing_else(self):
+        text = (REPO / ".github/dependabot.yml").read_text()
+        found = {}
+
+        for entry in re.split(r"(?m)^  - package-ecosystem: ", text)[1:]:
+            ecosystem = entry.split()[0]
+            directory = re.search(r"(?m)^    directory: (\S+)", entry).group(1)
+            found[ecosystem, directory] = re.findall(r'(?m)^      prefix: "([^"]*)"', entry)
+
+        want = {("github-actions", "/"): ["chore(deps)"], ("gomod", "/"): ["chore(deps)"]}
+        want |= {("gomod", "/" + d): ["deps"] for d in MODULE_DIRS}
+
+        self.assertEqual(found, want)
 
 
 class ModuleSets(unittest.TestCase):

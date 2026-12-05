@@ -29,6 +29,8 @@ updates:
   # The YAML provider is a module of its own, so that its parser's advisories can be
   # fixed without a release of the core. Its requirement on the core is moved by the
   # release cascade, and isn't a version that can be fetched before a release.
+  # `deps` (not `chore(deps)`) in the provider modules: what they require reaches their
+  # users only through a release, and release-please makes one for `deps`.
   - package-ecosystem: gomod
     directory: /config/yaml
     schedule:
@@ -38,7 +40,7 @@ updates:
     cooldown:
       default-days: 7
     commit-message:
-      prefix: "chore(deps)"
+      prefix: "deps"
     ignore:
       - dependency-name: go.krak3n.dev/foundation
 
@@ -54,6 +56,6 @@ updates:
     cooldown:
       default-days: 7
     commit-message:
-      prefix: "chore(deps)"
+      prefix: "deps"
     ignore:
       - dependency-name: go.krak3n.dev/foundation

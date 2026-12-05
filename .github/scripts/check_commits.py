@@ -7,9 +7,11 @@
 
 release-please writes the changelog and picks the version from the commit messages, so
 each one must be `type(scope)!: subject`: a type and a scope from the lists below, a
-lowercase subject (Dependabot's `chore(deps): Bump ...` is the one exception) with no full stop, and a header of at most 72 characters (a Dependabot title, which grows with
-the module's path, may be 120). The title is held to the same form in case the pull request is squashed. A merge commit is refused:
-rebase onto main instead.
+lowercase subject with no full stop, and a header of at most 72 characters. Dependabot is
+the one exception: its `chore(deps): Bump ...` and `deps: Bump ...` may have the capital,
+and its title, which grows with the module's path, may be 120. The title is held to the
+same form in case the pull request is squashed. A merge commit is refused: rebase onto
+main instead.
 
 Everything here is attacker-influenced text, since anyone who can open a pull request
 chooses it. So a message is only read, never run or put in a command; the two ids are
@@ -28,18 +30,18 @@ import sys
 import threading
 import unicodedata
 
-TYPES = ("feat", "fix", "docs", "test", "refactor", "perf", "ci", "build", "chore", "revert", "style")
+TYPES = ("feat", "fix", "docs", "test", "refactor", "perf", "ci", "build", "chore", "revert", "style", "deps")
 SCOPES = ("internal", "config", "watch", "interrupt", "http", "yaml", "etcd", "examples", "deps")
 
 # Bounds, so that a hostile history can't make the check run long or use much memory.
 MAX_HEADER = 72
 
 # A pull request title that Dependabot writes ("chore(deps): Bump <module> from <v> to
-# <v> in <dir>") grows with the module's path, so it may be longer. Only the title: the
-# commits are still held to MAX_HEADER, and a title never becomes a commit message, as
-# a squash is not used (see CLAUDE.md, "Pull requests").
+# <v> in <dir>", or "deps: Bump ..." for a provider module) grows with the module's path,
+# so it may be longer. Only the title: the commits are still held to MAX_HEADER, and a
+# title never becomes a commit message, as a squash is not used (see CLAUDE.md, "Pull requests").
 MAX_DEPENDABOT_TITLE = 120
-DEPENDABOT_TITLE = "chore(deps): Bump "
+DEPENDABOT_TITLES = ("chore(deps): Bump ", "deps: Bump ")
 MAX_MESSAGE = 4096
 MAX_COMMITS = 1000
 MAX_OUTPUT = 16 << 20
@@ -99,9 +101,10 @@ def check_header(header: str, limit: int = MAX_HEADER) -> list[str]:
     elif subject != subject.strip():
         found.append("the header has a space at the start or end of the subject")
     else:
-        # Dependabot writes "chore(deps): Bump ...", and that is the only place a capital is
-        # allowed: its prefix is set in .github/dependabot.yml and the rest is its own.
-        dependabot = match["type"] == "chore" and match["scope"] == "deps"
+        # Dependabot writes "chore(deps): Bump ..." and, for a provider module, "deps: Bump
+        # ...". Those are the only places a capital is allowed: the prefixes are set in
+        # .github/dependabot.yml and the rest is its own.
+        dependabot = (match["type"], match["scope"]) in (("chore", "deps"), ("deps", None))
 
         if subject[0].isupper() and not dependabot:
             found.append("the subject must start in lowercase")
@@ -114,7 +117,7 @@ def check_header(header: str, limit: int = MAX_HEADER) -> list[str]:
 
 def check_title(title: str) -> list[str]:
     """The problems with a pull request title."""
-    if title.startswith(DEPENDABOT_TITLE):
+    if title.startswith(DEPENDABOT_TITLES):
         return check_header(title, MAX_DEPENDABOT_TITLE)
 
     return check_header(title)
