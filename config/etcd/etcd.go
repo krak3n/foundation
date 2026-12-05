@@ -53,6 +53,10 @@ const (
 	// maxNameBytes is the longest name of a field in a key.
 	maxNameBytes = 64
 
+	// maxKeyBytes is the longest key that is read. A longer one is a mistake, and
+	// enough of them would not fit in the answer.
+	maxKeyBytes = 1024
+
 	// maxResponse is what the client may receive for one read: every value, and room
 	// for the keys and the framing of each.
 	maxResponse = MaxTotalBytes + MaxFields*1024
@@ -67,16 +71,22 @@ const (
 	maxAsked = 1 << 16
 )
 
-// An Option changes a [Provider].
+// An Option changes a [Provider]. A nil one is skipped.
 type Option interface {
 	apply(*Provider)
 }
+
+// OptionFunc is an Option made of a function. A nil one does nothing.
+type OptionFunc func(*Provider)
+
+// Options is several options as one, applied in order.
+type Options []Option
 
 // WithTimeout sets how long one read of a struct may take, from MinTimeout to
 // MaxTimeout; the default is DefaultTimeout. A value outside them is an error when
 // the provider is used, never clamped.
 func WithTimeout(d time.Duration) Option {
-	return optionFunc(func(p *Provider) { p.timeout = d })
+	return OptionFunc(func(p *Provider) { p.timeout = d })
 }
 
 // A Provider reads configuration from etcd. It is safe for concurrent use and
@@ -96,14 +106,15 @@ type Provider struct {
 // provider): it starts with a slash, is not only a slash, does not end in one, has
 // no empty, "." or ".." segment, no control, format or space characters, and is
 // valid UTF-8 of at most MaxPrefixBytes.
+//
+// The client's KV and Watcher must be the library's own. The provider reads on the
+// client's connection, below them, so a wrapper (a namespace, say) would be
+// ignored: a client with one is refused when the provider is used. Give the
+// namespace as part of the prefix instead.
 func New(client *clientv3.Client, prefix string, opts ...Option) *Provider {
 	p := &Provider{client: client, prefix: prefix, timeout: DefaultTimeout}
 
-	for _, opt := range opts {
-		if opt != nil {
-			opt.apply(p)
-		}
-	}
+	Options(opts).apply(p)
 
 	return p
 }
@@ -112,12 +123,15 @@ func New(client *clientv3.Client, prefix string, opts ...Option) *Provider {
 func (*Provider) RemoteLayer() {}
 
 // Describe lists the key of each field of dst for the function at path, without
-// reading anything.
+// reading anything. A key is named below the prefix, as in every report: the
+// prefix can come from the environment, so it is never shown.
 func (p *Provider) Describe(path []string, dst any) ([]config.FieldKey, error) {
-	leaves, errs, err := p.plan(path, dst)
+	pl, err := p.plan(path, dst)
 	if err != nil {
 		return nil, err
 	}
+
+	leaves, errs := pl.leaves, pl.errs
 
 	if len(leaves) > MaxFields {
 		return nil, errors.Join(append(errs, invalid("too many fields to read at once"))...)
@@ -125,7 +139,7 @@ func (p *Provider) Describe(path []string, dst any) ([]config.FieldKey, error) {
 
 	keys := make([]config.FieldKey, len(leaves))
 	for i, l := range leaves {
-		keys[i] = config.FieldKey{Field: l.field, Key: l.key}
+		keys[i] = config.FieldKey{Field: l.field, Key: l.shown}
 	}
 
 	keys, err = config.Annotate("etcd", dst, keys)
@@ -135,26 +149,36 @@ func (p *Provider) Describe(path []string, dst any) ([]config.FieldKey, error) {
 
 // Unmarshal reads the keys of the fields of dst for the function at path in one
 // transaction. A key that is not there leaves its field alone. If the cluster
-// can't be read, or answers in a way that no honest one would, nothing is set.
+// can't be read, or answers in a way that no honest one would, nothing is set; the
+// mistakes in dst are reported with that failure.
 func (p *Provider) Unmarshal(path []string, dst any) error {
-	leaves, errs, err := p.plan(path, dst)
+	pl, err := p.plan(path, dst)
 	if err != nil {
 		return err
 	}
+
+	leaves, errs := pl.leaves, pl.errs
 
 	if len(leaves) > MaxFields {
 		return errors.Join(append(errs, invalid("too many fields to read at once"))...)
 	}
 
+	// The keys of fields that are not read are asked for too: they are mistakes
+	// in the struct, which are reported, and not in the cluster.
+	asked := pl.unread
+	for _, l := range leaves {
+		asked = append(asked, l.key)
+	}
+
+	p.record(asked)
+
 	if len(leaves) == 0 {
 		return errors.Join(errs...)
 	}
 
-	p.record(leaves)
-
 	values, err := p.read(leaves)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 
 	for i, l := range leaves {
@@ -164,7 +188,7 @@ func (p *Provider) Unmarshal(path []string, dst any) error {
 		}
 
 		fe := func(reason error) error {
-			return &config.FieldError{Provider: "etcd", Field: l.field, Key: l.key, Err: reason}
+			return &config.FieldError{Provider: "etcd", Field: l.field, Key: l.shown, Err: reason}
 		}
 
 		switch {
@@ -244,8 +268,13 @@ func (p *Provider) Check(root []string) error {
 	return errors.Join(errs...)
 }
 
-// check says what is wrong with the prefix and the timeout, if anything.
+// check says what is wrong with the client, the prefix and the timeout, if
+// anything.
 func (p *Provider) check() error {
+	if p.client != nil && (!own(p.client.KV) || !own(p.client.Watcher)) {
+		return invalid("the client's KV or Watcher is wrapped, which would be ignored: use a client without the wrapper")
+	}
+
 	if p.timeout < MinTimeout || p.timeout > MaxTimeout {
 		return invalid("invalid timeout: it must be between " + MinTimeout.String() + " and " + MaxTimeout.String())
 	}
@@ -254,14 +283,14 @@ func (p *Provider) check() error {
 }
 
 // plan checks the provider and dst and lists what to read.
-func (p *Provider) plan(path []string, dst any) ([]leaf, []error, error) {
+func (p *Provider) plan(path []string, dst any) (*planner, error) {
 	elem, err := structOf(dst)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if err := p.check(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	dir := p.prefix
@@ -270,11 +299,10 @@ func (p *Provider) plan(path []string, dst any) ([]leaf, []error, error) {
 		dir += "/" + strings.ToLower(k)
 	}
 
-	var leaves []leaf
+	pl := &planner{prefix: p.prefix, claimed: map[string]string{}}
+	pl.walk(elem, dir, "")
 
-	errs := walk(elem, dir, "", map[string]string{}, &leaves)
-
-	return leaves, errs, nil
+	return pl, nil
 }
 
 // read asks for every key in one transaction and checks the answer, returning a
@@ -345,9 +373,9 @@ func (p *Provider) read(leaves []leaf) (values []*string, err error) {
 	return values, nil
 }
 
-// record remembers that the keys of leaves were asked for, so Check does not
-// take them for typos.
-func (p *Provider) record(leaves []leaf) {
+// record remembers that the keys were asked for, so Check does not take them for
+// typos.
+func (p *Provider) record(keys []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -355,14 +383,14 @@ func (p *Provider) record(leaves []leaf) {
 		p.asked = map[string]struct{}{}
 	}
 
-	for _, l := range leaves {
-		if _, ok := p.asked[l.key]; !ok && len(p.asked) >= maxAsked {
+	for _, key := range keys {
+		if _, ok := p.asked[key]; !ok && len(p.asked) >= maxAsked {
 			p.overflowed = true
 
 			return
 		}
 
-		p.asked[l.key] = struct{}{}
+		p.asked[key] = struct{}{}
 	}
 }
 
@@ -427,9 +455,19 @@ func (p *Provider) list(dir string) (keys []string, err error) {
 	return keys, nil
 }
 
-type optionFunc func(*Provider)
+func (f OptionFunc) apply(p *Provider) {
+	if f != nil {
+		f(p)
+	}
+}
 
-func (f optionFunc) apply(p *Provider) { f(p) }
+func (o Options) apply(p *Provider) {
+	for _, opt := range o {
+		if opt != nil {
+			opt.apply(p)
+		}
+	}
+}
 
 // A readError is a failure to read, with a fixed reason. The error of the client
 // is not kept: it can name an address, a key or a user.
@@ -518,7 +556,123 @@ func checkPrefix(prefix string) error {
 type leaf struct {
 	field string
 	key   string
+	shown string // the key below the prefix, for a report
 	value reflect.Value
+}
+
+// A planner walks a struct and lists what to read, with the mistakes in it.
+type planner struct {
+	prefix  string
+	claimed map[string]string // the field that reads each key, by the key in lower case
+
+	leaves []leaf
+	unread []string // keys of fields that have a mistake
+	errs   []error
+}
+
+// walk adds the fields of rv. dir is the key of the struct, goPrefix the Go path
+// to it.
+func (pl *planner) walk(rv reflect.Value, dir, goPrefix string) {
+	fields, problems := config.Fields(rv, "etcd", parseTag)
+
+	groups := map[fieldID]bool{}
+
+	for _, f := range fields {
+		if f.Group {
+			groups[idOf(f.Value)] = true
+		}
+	}
+
+	bad := map[fieldID]bool{}
+	pl.mistagged(rv, goPrefix, groups, bad)
+
+	for _, pr := range problems {
+		key := ""
+		if plainWord(pr.Name) && len(dir) < maxKeyBytes {
+			pl.unread = append(pl.unread, dir+"/"+pr.Name)
+			key = pl.shown(dir + "/" + pr.Name)
+		}
+
+		pl.fail(goPath(goPrefix, pr.GoName), key, pr.Err)
+	}
+
+	for _, f := range fields {
+		field := goPath(goPrefix, f.GoName)
+		key := dir + "/" + f.Name
+
+		switch other, taken := pl.claimed[strings.ToLower(key)]; {
+		case len(key) > maxKeyBytes:
+			pl.fail(field, "", errors.New("the key is too long"))
+		case bad[idOf(f.Value)]:
+			pl.unread = append(pl.unread, key)
+		case f.Group:
+			pl.walk(f.Value, key, field)
+		case !f.Value.CanSet():
+			// An unexported embedded field. A newer core refuses it too, but the
+			// one this module builds against hands it over, and setting it panics.
+			pl.unread = append(pl.unread, key)
+			pl.fail(field, pl.shown(key), errors.New("an unexported embedded field can't be set"))
+		case taken:
+			pl.unread = append(pl.unread, key)
+			pl.fail(field, pl.shown(key), fmt.Errorf("key is also read by field %s, perhaps in another case; rename one of them", other))
+		default:
+			pl.claimed[strings.ToLower(key)] = field
+			pl.leaves = append(pl.leaves, leaf{field: field, key: key, shown: pl.shown(key), value: f.Value})
+		}
+	}
+}
+
+// mistagged marks and reports the fields of rv, and of the structs that are
+// flattened into it, whose etcd tag can't be trusted. groups are the structs that
+// are walked on their own.
+func (pl *planner) mistagged(rv reflect.Value, goPrefix string, groups, bad map[fieldID]bool) {
+	for i := range rv.NumField() {
+		sf, fv := rv.Type().Field(i), rv.Field(i)
+
+		if tagMistake(sf.Tag) {
+			bad[idOf(fv)] = true
+			pl.fail(goPath(goPrefix, sf.Name), "", errors.New("the etcd tag is given twice or can't be read"))
+
+			continue
+		}
+
+		if _, tagged := sf.Tag.Lookup("etcd"); sf.Anonymous && !tagged && sf.Type.Kind() == reflect.Struct && !groups[idOf(fv)] {
+			pl.mistagged(fv, goPrefix, groups, bad)
+		}
+	}
+}
+
+// fail reports a mistake in a field.
+func (pl *planner) fail(field, key string, err error) {
+	pl.errs = append(pl.errs, &config.FieldError{Provider: "etcd", Field: field, Key: key, Err: err})
+}
+
+// shown is a key as a report names it: below the prefix.
+func (pl *planner) shown(key string) string { return strings.TrimPrefix(key, pl.prefix+"/") }
+
+// A fieldID tells one field of a struct from another: a struct and its first field
+// share an address, so the type is needed too.
+type fieldID struct {
+	addr uintptr
+	typ  reflect.Type
+}
+
+// idOf is the identity of an addressable field.
+func idOf(v reflect.Value) fieldID { return fieldID{addr: v.UnsafeAddr(), typ: v.Type()} }
+
+// own says whether a part of a client is the library's and not a wrapper around
+// it. A client without the part, which clientv3.New did not make, fails when used.
+func own(part any) bool {
+	t := reflect.TypeOf(part)
+	if t == nil {
+		return true
+	}
+
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	return t.PkgPath() == reflect.TypeFor[clientv3.Client]().PkgPath()
 }
 
 // structOf returns the struct dst points to.
@@ -594,7 +748,8 @@ func tagMistake(tag reflect.StructTag) bool {
 		}
 
 		if i == 0 || i+1 >= len(tag) || tag[i] != ':' || tag[i+1] != '"' {
-			return strings.HasPrefix(string(tag), "etcd:")
+			// reflect stops here, so a key behind a tab or a newline is never read.
+			return strings.HasPrefix(strings.TrimLeft(string(tag), " \t\r\n"), "etcd:")
 		}
 
 		name := string(tag[:i])
@@ -628,54 +783,7 @@ func tagMistake(tag reflect.StructTag) bool {
 	return seen > 1
 }
 
-// walk lists the fields of rv to read, with their keys, and the problems with the
-// struct. dir is the key of the struct, goPrefix the Go path to it.
-func walk(rv reflect.Value, dir, goPrefix string, claimed map[string]string, leaves *[]leaf) []error {
-	fields, problems := config.Fields(rv, "etcd", parseTag)
-
-	var errs []error
-
-	for i := range rv.NumField() {
-		if sf := rv.Type().Field(i); tagMistake(sf.Tag) {
-			errs = append(errs, &config.FieldError{Provider: "etcd", Field: goPath(goPrefix, sf.Name), Err: errors.New("the etcd tag is given twice or can't be read")})
-		}
-	}
-
-	for _, pr := range problems {
-		key := ""
-		if plainWord(pr.Name) {
-			key = dir + "/" + pr.Name
-		}
-
-		errs = append(errs, &config.FieldError{Provider: "etcd", Field: goPath(goPrefix, pr.GoName), Key: key, Err: pr.Err})
-	}
-
-	for _, f := range fields {
-		field := goPath(goPrefix, f.GoName)
-		key := dir + "/" + f.Name
-
-		if f.Group {
-			errs = append(errs, walk(f.Value, key, field, claimed, leaves)...)
-
-			continue
-		}
-
-		if other, ok := claimed[key]; ok {
-			errs = append(errs, &config.FieldError{
-				Provider: "etcd", Field: field, Key: key,
-				Err: fmt.Errorf("key is also read by field %s; rename one of them", other),
-			})
-
-			continue
-		}
-
-		claimed[key] = field
-		*leaves = append(*leaves, leaf{field: field, key: key, value: f.Value})
-	}
-
-	return errs
-}
-
+// goPath is the Go path to a field.
 func goPath(prefix, name string) string {
 	if prefix == "" {
 		return name

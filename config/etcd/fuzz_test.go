@@ -107,8 +107,8 @@ func FuzzPrefix(f *testing.F) {
 		}
 
 		for _, k := range keys {
-			if !strings.HasPrefix(k.Key, prefix+"/") {
-				t.Fatalf("key %q is outside %q", k.Key, prefix)
+			if strings.HasPrefix(k.Key, "/") {
+				t.Fatalf("key %q still has the prefix %q", k.Key, prefix)
 			}
 		}
 	})
@@ -132,11 +132,8 @@ func FuzzPath(f *testing.F) {
 		}
 
 		for _, k := range keys {
-			if !strings.HasPrefix(k.Key, "/p/") {
-				t.Fatalf("key %q is outside the prefix", k.Key)
-			}
-
-			for _, seg := range strings.Split(k.Key[1:], "/") {
+			// Named below the prefix: no leading slash, and nothing that climbs out.
+			for _, seg := range strings.Split(k.Key, "/") {
 				if seg == "" || seg == "." || seg == ".." {
 					t.Fatalf("key %q has a segment %q", k.Key, seg)
 				}

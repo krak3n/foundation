@@ -32,8 +32,8 @@ func ExampleProvider_Describe() {
 	}
 
 	// Output:
-	// /config/shop/api/addr
-	// /config/shop/api/timeout
+	// shop/api/addr
+	// shop/api/timeout
 }
 
 // Dial refuses what would make a client unsafe, and says which setting and never

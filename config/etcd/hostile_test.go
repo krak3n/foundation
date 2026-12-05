@@ -394,7 +394,7 @@ func TestValuesThatAreNotText(t *testing.T) {
 				t.Fatalf("a value that is not text was accepted: %v", err)
 			}
 
-			if fe.Key != "/p/svc/addr" {
+			if fe.Key != "svc/addr" {
 				t.Errorf("Key = %q", fe.Key)
 			}
 
