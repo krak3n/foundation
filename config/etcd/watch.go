@@ -38,9 +38,9 @@ const (
 	maxWatchKey = 1024
 
 	// maxWatchResponse is the largest message that is received on a watch. A change
-	// to a key is a few hundred bytes, as no value is asked for, so a message over
-	// this is not one an honest cluster sends (a value the size of the limit of
-	// etcd, 1.5 MiB, only comes with its key, which is why it is cut at 1 MiB).
+	// comes with its value, which can't be left out, so a very large one, or very
+	// many that happened while the watch was away, is over this; the watch then
+	// says that it fell behind, which loads everything again.
 	maxWatchResponse = 1 << 20
 
 	// maxBaselineResponse is the largest answer to the read that takes the baseline:
@@ -84,8 +84,11 @@ var (
 // grows, and the program is never stopped for it; if what happened in the gap can't
 // be known (the history was compacted, the cluster went backwards, a message was too
 // large to read) it says "etcd watch fell behind", which is a restart too, and starts
-// from where the cluster is. Losing and regaining the cluster is logged once each,
-// with fixed text.
+// from where the cluster is. A cluster restored from an older snapshot is found
+// when the watch connects to it again; one restored and then written past the
+// revision that was last seen can't be told apart by revision, and is not. Losing
+// and regaining the cluster is logged, with fixed text; a watch that keeps coming
+// and going logs it at most once in a while.
 //
 // A mistake in the prefix, the timeout, the client or the path is an error from
 // Watch (when the framework starts it, so the program does not start), as is a
@@ -211,12 +214,13 @@ func (t *trigger) connection() (conn grpc.ClientConnInterface, err error) {
 		}
 	}()
 
-	conn = t.client.ActiveConnection()
-	if conn == nil {
+	// The pointer is checked: a nil one in the interface would not look nil.
+	c := t.client.ActiveConnection()
+	if c == nil {
 		return nil, &watchError{reason: "no connection"}
 	}
 
-	return conn, nil
+	return c, nil
 }
 
 // baseline returns the revision of the cluster now, from a linearizable read of at
@@ -287,9 +291,10 @@ type watcher struct {
 
 	backoffMin, backoffMax, healthy, created time.Duration
 
-	mu   sync.Mutex
-	wait time.Duration // the next wait before a stream is made again
-	down bool          // lost, and not yet healthy again
+	mu         sync.Mutex
+	wait       time.Duration // the next wait before a stream is made again
+	down       bool          // lost, and not yet said to be back
+	restoredAt time.Time     // when it was last said to be back
 }
 
 // How a stream ended.
@@ -325,14 +330,16 @@ func (w *watcher) run(ctx context.Context, seen int64) {
 			}
 
 			seen, fresh = rev, false
+
+			// Said only now that the new start is taken: what changes from here
+			// on is seen, even if the restart this asks for comes to nothing.
+			w.emitter.Post(watch.Event{Kind: watch.Restart, Reason: reasonBehind})
 		}
 
 		switch w.once(ctx, &seen) {
 		case ended:
 			return
 		case behind:
-			w.emitter.Post(watch.Event{Kind: watch.Restart, Reason: reasonBehind})
-
 			fresh = true
 
 			w.backoff(ctx, behind)
@@ -414,6 +421,26 @@ func (w *watcher) once(ctx context.Context, seen *int64) outcome {
 
 			confirm.Stop()
 
+			if !resp.Canceled {
+				// A confirmation that is older than what has been seen comes from a
+				// cluster that went back, or from a member that is only behind: a
+				// read that the cluster as a whole answers tells which. A member
+				// that lags keeps its stream, and sends what is asked for once it
+				// has caught up.
+				if rev := resp.GetHeader().GetRevision(); rev > 0 && rev < *seen {
+					now, err := w.baseline(ctx, w.timeout)
+
+					switch {
+					case err != nil:
+						return w.stopped(ctx, failed)
+					case now < *seen:
+						return w.stopped(ctx, behind)
+					}
+				}
+
+				w.back()
+			}
+
 			healthy = time.AfterFunc(w.healthy, w.restored)
 		} else if resp.WatchId != id || resp.Created {
 			continue
@@ -458,10 +485,32 @@ func (w *watcher) once(ctx context.Context, seen *int64) outcome {
 			continue
 		}
 
-		// A response with nothing in it (progress) does not move seen: its revision is
-		// the server's word, and a wrong one would make the next resume ask for a
-		// revision that is far ahead and miss real changes. The cost is a replay of
-		// what is not compacted, or one "fell behind" if it is.
+		// A response with nothing in it is progress: etcd sends it, about every
+		// ten minutes by default, to a watch that has been told everything up to
+		// its revision. Resuming from there means that quiet keys, in a cluster
+		// that compacts, don't make a later reconnect a "fell behind". It is the
+		// server's word. A member that lies could skip changes this way, as it
+		// could by saying nothing for as long as the stream lasts; the
+		// difference is that what it skips is not asked for again. A revision
+		// that is still ahead of the cluster is found out at the next connect.
+		*seen = max(*seen, rev)
+	}
+}
+
+// back says that a watch that was lost is back, as soon as it is made. If that was
+// said a short while ago the link is flapping, and it is left to restored.
+func (w *watcher) back() {
+	w.mu.Lock()
+
+	say := w.down && time.Since(w.restoredAt) >= w.healthy
+	if say {
+		w.down, w.restoredAt = false, time.Now()
+	}
+
+	w.mu.Unlock()
+
+	if say {
+		slog.Info("etcd watch restored")
 	}
 }
 
@@ -537,7 +586,7 @@ func (w *watcher) backoff(ctx context.Context, why outcome) {
 }
 
 // restored is called when a stream has stayed up for the healthy time: the wait
-// starts over, and a watch that was lost is said to be back.
+// starts over, and a watch that was lost and not yet said to be back is.
 func (w *watcher) restored() {
 	// It runs on a timer, where a panic (in a log handler) would end the program.
 	defer func() { _ = recover() }()
@@ -546,7 +595,9 @@ func (w *watcher) restored() {
 
 	w.wait = w.backoffMin
 	was := w.down
-	w.down = false
+	if was {
+		w.down, w.restoredAt = false, time.Now()
+	}
 
 	w.mu.Unlock()
 

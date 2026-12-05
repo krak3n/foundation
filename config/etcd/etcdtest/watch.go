@@ -21,9 +21,28 @@ type hub struct {
 	mu      sync.Mutex
 	streams map[*stream]struct{}
 	live    int
+	asked   chan struct{} // closed, and made again, when progress is asked for
 }
 
-func newHub(st *store) *hub { return &hub{st: st, streams: map[*stream]struct{}{}} }
+func newHub(st *store) *hub {
+	return &hub{st: st, streams: map[*stream]struct{}{}, asked: make(chan struct{})}
+}
+
+// progress asks every watch to say where the store is.
+func (h *hub) progress() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	close(h.asked)
+	h.asked = make(chan struct{})
+}
+
+func (h *hub) progressAsked() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return h.asked
+}
 
 func (h *hub) count() int {
 	h.mu.Lock()
@@ -189,6 +208,9 @@ func (s *stream) handle(ctx context.Context, req *etcdserverpb.WatchRequest) err
 	// The goroutine takes over the count.
 	counted = false
 
+	// Taken now, so that progress asked for from here on is answered.
+	asked := s.h.progressAsked()
+
 	s.wg.Add(1)
 
 	go func() {
@@ -200,16 +222,19 @@ func (s *stream) handle(ctx context.Context, req *etcdserverpb.WatchRequest) err
 			s.h.mu.Unlock()
 		}()
 
-		s.follow(sctx, id, create.Key, create.RangeEnd, pos)
+		s.follow(sctx, id, create, pos, asked)
 	}()
 
 	return nil
 }
 
-// follow sends what happens to the keys in [key, end), from position pos of the
-// history, until ctx ends. The events of one revision go in one response.
-func (s *stream) follow(ctx context.Context, id int64, key, end []byte, pos int) {
+// follow sends what happens to the keys the watch is for, from position pos of the
+// history, until ctx ends. The events of one revision go in one response, and
+// none is older than the revision the watch starts at, which may be yet to come.
+// Progress, when asked for, is sent once everything before it has been.
+func (s *stream) follow(ctx context.Context, id int64, create *etcdserverpb.WatchCreateRequest, pos int, asked <-chan struct{}) {
 	st := s.h.st
+	key, end := create.Key, create.RangeEnd
 
 	for {
 		st.mu.Lock()
@@ -219,7 +244,7 @@ func (s *stream) follow(ctx context.Context, id int64, key, end []byte, pos int)
 			rev := st.history[pos].Kv.ModRevision
 
 			for pos < len(st.history) && st.history[pos].Kv.ModRevision == rev {
-				if ev := st.history[pos]; inRange(string(ev.Kv.Key), string(key), string(end)) {
+				if ev := st.history[pos]; rev >= create.StartRevision && inRange(string(ev.Kv.Key), string(key), string(end)) {
 					batch = append(batch, ev)
 				}
 
@@ -244,6 +269,15 @@ func (s *stream) follow(ctx context.Context, id int64, key, end []byte, pos int)
 
 		select {
 		case <-wake:
+		case <-asked:
+			asked = s.h.progressAsked()
+
+			// As etcd: nothing is said before the store reaches the start.
+			if create.ProgressNotify && header.Revision >= create.StartRevision {
+				if err := s.reply(&etcdserverpb.WatchResponse{Header: header, WatchId: id}); err != nil {
+					return
+				}
+			}
 		case <-ctx.Done():
 			return
 		}

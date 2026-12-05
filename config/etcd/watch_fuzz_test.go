@@ -1,6 +1,8 @@
 package etcd_test
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,57 +26,72 @@ func FuzzWatchResponses(f *testing.F) {
 
 	f.Cleanup(etcd.SetWatchTimings(time.Millisecond, 5*time.Millisecond, time.Second, 50*time.Millisecond))
 
+	// One server and one client for every input: making them takes far longer than
+	// an input does. An input at a time runs in a process, so the script is theirs.
+	var current atomic.Pointer[[]byte]
+
+	w := &scripted{run: func(_ int, st etcdserverpb.Watch_WatchServer) error {
+		if _, err := recvCreate(st); err != nil {
+			return err
+		}
+
+		script := *current.Load()
+
+		for i := 0; i+1 < len(script); i += 2 {
+			op, arg := script[i]%9, int64(script[i+1])
+
+			var resp *etcdserverpb.WatchResponse
+
+			switch op {
+			case 0:
+				resp = created(arg%3, arg)
+			case 1:
+				resp = put(arg%3, arg, "k", "v")
+			case 2:
+				resp = &etcdserverpb.WatchResponse{Header: &etcdserverpb.ResponseHeader{Revision: arg}, WatchId: arg % 3}
+			case 3:
+				resp = &etcdserverpb.WatchResponse{Header: &etcdserverpb.ResponseHeader{Revision: arg}, WatchId: arg % 3, Canceled: true, CompactRevision: arg}
+			case 4:
+				resp = &etcdserverpb.WatchResponse{WatchId: arg % 3, Canceled: true, CancelReason: "reason"}
+			case 5:
+				resp = &etcdserverpb.WatchResponse{}
+			case 6:
+				resp = &etcdserverpb.WatchResponse{WatchId: arg % 3, Fragment: true, Events: put(0, arg, "k", "v").Events}
+			case 7:
+				return status.Error(codes.Code(arg%17), "error")
+			case 8:
+				return nil
+			}
+
+			if err := st.Send(resp); err != nil {
+				return err
+			}
+		}
+
+		<-st.Context().Done()
+
+		return nil
+	}}
+
+	s := etcdtest.NewServer(f, etcdtest.WithWatch(w))
+	provider := etcd.New(s.Client(f), "/p")
+
 	f.Fuzz(func(t *testing.T, script []byte) {
 		if len(script) > 256 {
 			script = script[:256]
 		}
 
-		w := &scripted{run: func(_ int, st etcdserverpb.Watch_WatchServer) error {
-			if _, err := recvCreate(st); err != nil {
-				return err
-			}
+		current.Store(&script)
 
-			for i := 0; i+1 < len(script); i += 2 {
-				op, arg := script[i]%9, int64(script[i+1])
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-				var resp *etcdserverpb.WatchResponse
+		ch, err := provider.Trigger(path{"svc"}).Watch(ctx)
+		if err != nil {
+			t.Fatalf("Watch: %v", err)
+		}
 
-				switch op {
-				case 0:
-					resp = created(arg%3, arg)
-				case 1:
-					resp = put(arg%3, arg, "k", "v")
-				case 2:
-					resp = &etcdserverpb.WatchResponse{Header: &etcdserverpb.ResponseHeader{Revision: arg}, WatchId: arg % 3}
-				case 3:
-					resp = &etcdserverpb.WatchResponse{Header: &etcdserverpb.ResponseHeader{Revision: arg}, WatchId: arg % 3, Canceled: true, CompactRevision: arg}
-				case 4:
-					resp = &etcdserverpb.WatchResponse{WatchId: arg % 3, Canceled: true, CancelReason: "reason"}
-				case 5:
-					resp = &etcdserverpb.WatchResponse{}
-				case 6:
-					resp = &etcdserverpb.WatchResponse{WatchId: arg % 3, Fragment: true, Events: put(0, arg, "k", "v").Events}
-				case 7:
-					return status.Error(codes.Code(arg%17), "error")
-				case 8:
-					return nil
-				}
-
-				if err := st.Send(resp); err != nil {
-					return err
-				}
-			}
-
-			<-st.Context().Done()
-
-			return nil
-		}}
-
-		s := etcdtest.NewServer(t, etcdtest.WithWatch(w))
-
-		ch, cancel := started(t, s, "/p", "svc")
-
-		deadline := time.After(150 * time.Millisecond)
+		deadline := time.After(20 * time.Millisecond)
 
 	loop:
 		for {
