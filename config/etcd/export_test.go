@@ -27,3 +27,7 @@ func SetWatchTimings(min, max, healthy, created time.Duration) (restore func()) 
 		watchBackoffMin, watchBackoffMax, watchHealthy, watchCreated = oMin, oMax, oHealthy, oCreated
 	}
 }
+
+// LongestWaits is the longest the watch waits before it makes a lost stream again,
+// and Dial before it tries to connect again.
+func LongestWaits() (watch, connect time.Duration) { return watchBackoffMax, connectMaxDelay }

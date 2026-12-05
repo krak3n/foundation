@@ -58,7 +58,7 @@ var (
 	// watchBackoffMin and watchBackoffMax are the wait before a lost stream is made
 	// again, which doubles from the first to the second.
 	watchBackoffMin = 100 * time.Millisecond
-	watchBackoffMax = 30 * time.Second
+	watchBackoffMax = 10 * time.Second
 
 	// watchHealthy is how long a stream must stay up for the wait to start over,
 	// and for a watch that was lost to be called restored.
