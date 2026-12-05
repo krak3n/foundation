@@ -9,11 +9,16 @@
 // its name to the path. Values are text, parsed as every provider parses them. A
 // key that is not there leaves the field alone.
 //
-// Everything a function needs is read in one transaction, so it sees one revision,
-// with a deadline, and nothing is written. The provider fails closed: a cluster
-// that can't be reached, refuses, or answers wrongly is an error, never a
-// fallback to what other layers hold. Errors give a reason, never a value, a key
-// the cluster sent or an address.
+// Everything one struct needs is read in one transaction, so one load sees one
+// revision (two loads may see two), with a deadline, and nothing is written. The
+// provider fails closed: a cluster that can't be reached, refuses, or answers
+// wrongly is an error, never a fallback to what other layers hold. Errors give a
+// reason, never a value, an address or the prefix. They name a key below the
+// prefix, which for the strict check is the name of a key found in the cluster,
+// escaped and cut.
+//
+// The client's KV and Watcher must be the library's own: the provider reads below
+// them, so one with a wrapper, such as a namespace, is refused.
 //
 // With foundation.WithStrictConfig the provider also checks, once everything has
 // loaded, for keys under the root that nothing asked for (a misspelt key is
@@ -32,8 +37,9 @@
 // (a cluster on this machine may be reached in plain text, if asked), TLS that
 // does not verify the cluster, a login without TLS, an endpoint that says more
 // than a host and a port. It limits what the client receives and sends, never
-// lets the cluster change where it goes, and says nothing on its own. The role
-// the client logs in as should be able to read the prefix and nothing else.
+// lets the cluster or a proxy variable change where it goes, and says nothing on
+// its own. The role the client logs in as should be able to read the keys of its
+// program and nothing else (see SECURITY.md).
 //
 // Its log is the program's choice, as options of [Dial]: [WithSlogLogger] writes
 // it to a [log/slog] logger, with every entry escaped, cut and limited to 16
