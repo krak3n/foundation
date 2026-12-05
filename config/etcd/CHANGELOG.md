@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.1.0 (2026-12-05)
+
+
+### Features
+
+* **etcd:** add Check, so strict mode finds a misspelt key in etcd ([c4da99a](https://github.com/krak3n/foundation/commit/c4da99aebd0f479999220240e531b39394aa57f7))
+* **etcd:** add Dial, a constructor for a client that is safe to use ([4cfc51a](https://github.com/krak3n/foundation/commit/4cfc51af6358e4e4009f86f587cb3acdfded5d8c))
+* **etcd:** add Provider.Trigger, a watch that restarts on a change ([4b2256e](https://github.com/krak3n/foundation/commit/4b2256ef6a5948bd2716131a49ffcac3d59abe34))
+* **etcd:** add the etcd provider, which reads the remote layer ([768bdf6](https://github.com/krak3n/foundation/commit/768bdf63ec64170037f3df67cc4bd5e7250e2a2a))
+* **etcd:** add WithLogger and WithSlogLogger options to Dial ([3c91487](https://github.com/krak3n/foundation/commit/3c91487cba507a42440d51269296404c3cd9f63b))
+
+
+### Bug Fixes
+
+* **etcd:** check every linked folder and survive a broken log handler ([6089468](https://github.com/krak3n/foundation/commit/6089468bb264c2088daf4fc8f511825ee7f38a66))
+* **etcd:** find a restored cluster and come back sooner after an outage ([6b68a94](https://github.com/krak3n/foundation/commit/6b68a944d47a84aef362a9ad8fc89f13f26849cb))
+* **etcd:** harden the watch after review ([4b2256e](https://github.com/krak3n/foundation/commit/4b2256ef6a5948bd2716131a49ffcac3d59abe34))
+* **etcd:** keep the login and the network path private in Dial ([c44f550](https://github.com/krak3n/foundation/commit/c44f550bf808215bc21572e9b2b50d037016042c))
+* **etcd:** refuse a wrapped client and name keys without the prefix ([ee32e37](https://github.com/krak3n/foundation/commit/ee32e372997795d78a73791cbd88b7dd24255267))
+* **etcd:** wait at most 10 s before a lost watch is tried again ([993da7e](https://github.com/krak3n/foundation/commit/993da7ea7d8e0dff24c6b411466594016a8ac4b6))
