@@ -17,6 +17,7 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -47,6 +48,11 @@ const (
 	keepAliveTime    = 30 * time.Second
 	keepAliveTimeout = 10 * time.Second
 )
+
+// connectMaxDelay is the longest wait between attempts to connect. gRPC's own
+// grows to two minutes, so a watch would see a cluster that came back that much
+// later. It is a variable so that a test can shorten it.
+var connectMaxDelay = 10 * time.Second
 
 // Config is what [Dial] needs to make a client. The zero value is not usable: it
 // has no endpoint and no TLS.
@@ -149,6 +155,10 @@ func (c Config) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
 // the call, when its token is refused, and so keeps the password (as the client
 // of the library always does: do not print the client).
 //
+// It waits at most 10 s between attempts to connect, so a cluster that comes back
+// is found soon. A client made some other way should limit that wait too (see
+// grpc.WithConnectParams), or a watch can be minutes behind after a long outage.
+//
 // The client sends a keepalive ping while a call is in flight, so a dead
 // connection ends that call rather than hanging it; an idle one is found by the
 // next call.
@@ -184,6 +194,10 @@ func Dial(cfg Config, opts ...DialOption) (*clientv3.Client, error) {
 		return nil, err
 	}
 
+	reconnect := backoff.DefaultConfig
+	reconnect.MaxDelay = connectMaxDelay
+	reconnect.BaseDelay = min(reconnect.BaseDelay, connectMaxDelay)
+
 	c, err := clientv3.New(clientv3.Config{
 		Endpoints:            endpoints,
 		DialTimeout:          timeout,
@@ -197,7 +211,11 @@ func Dial(cfg Config, opts ...DialOption) (*clientv3.Client, error) {
 		Logger:               settings.logger,
 		// gRPC would take a proxy from the environment, which would choose the
 		// path to the cluster for the program.
-		DialOptions: []grpc.DialOption{grpc.WithNoProxy()},
+		DialOptions: []grpc.DialOption{
+			grpc.WithNoProxy(),
+			// MinConnectTimeout is what gRPC gives an attempt unless told otherwise.
+			grpc.WithConnectParams(grpc.ConnectParams{Backoff: reconnect, MinConnectTimeout: 20 * time.Second}),
+		},
 	})
 	if err != nil {
 		return nil, newDialError(err)

@@ -1,7 +1,6 @@
 package etcd_test
 
 import (
-	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -267,5 +266,3 @@ func TestTheContextEndsTheWatchWhileItIsWaitingToTryAgain(t *testing.T) {
 		t.Fatal("a watch that is waiting an hour to try again did not end with its context")
 	}
 }
-
-var _ = context.Background

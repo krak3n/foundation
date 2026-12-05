@@ -230,6 +230,10 @@ func (s *Server) Compact(rev int64) { s.store.compact(rev) }
 // on serving, and a new stream is served.
 func (s *Server) Disconnect() { s.hub.disconnect() }
 
+// Progress makes every watch that asked for progress notifications say the
+// revision of the store, as etcd does from time to time.
+func (s *Server) Progress() { s.hub.progress() }
+
 // Watchers is how many watches are being served now, each created and not yet
 // canceled or ended.
 func (s *Server) Watchers() int { return s.hub.count() }
@@ -264,15 +268,41 @@ func (s *Server) record(ctx context.Context, req any, info *grpc.UnaryServerInfo
 	return next(ctx, req)
 }
 
-// authoriseStream refuses a stream without the token when the server asks for a login.
-func (s *Server) authoriseStream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, next grpc.StreamHandler) error {
-	if s.token != "" {
-		if md, ok := metadata.FromIncomingContext(ss.Context()); !ok || !slices.Contains(md.Get("token"), s.token) {
-			return status.Error(codes.Unauthenticated, "etcdserver: invalid auth token")
-		}
+// authoriseStream refuses a stream without the token when the server asks for a
+// login. A watch is refused as etcd refuses it: the watch that was asked for is
+// answered as made and canceled at once, and the stream stays open.
+func (s *Server) authoriseStream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, next grpc.StreamHandler) error {
+	if s.token == "" {
+		return next(srv, ss)
 	}
 
-	return next(srv, ss)
+	if md, ok := metadata.FromIncomingContext(ss.Context()); ok && slices.Contains(md.Get("token"), s.token) {
+		return next(srv, ss)
+	}
+
+	if info.FullMethod != "/etcdserverpb.Watch/Watch" {
+		return status.Error(codes.Unauthenticated, "etcdserver: invalid auth token")
+	}
+
+	for {
+		var req etcdserverpb.WatchRequest
+		if err := ss.RecvMsg(&req); err != nil {
+			return nil
+		}
+
+		if req.GetCreateRequest() == nil {
+			continue
+		}
+
+		refused := &etcdserverpb.WatchResponse{
+			Header:  &etcdserverpb.ResponseHeader{Revision: s.store.revision()},
+			WatchId: -1, Created: true, Canceled: true, CancelReason: "etcdserver: permission denied",
+		}
+
+		if err := ss.SendMsg(refused); err != nil {
+			return err
+		}
+	}
 }
 
 // recordStream keeps the create requests of a watch stream as they arrive.

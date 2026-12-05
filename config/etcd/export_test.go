@@ -10,6 +10,14 @@ import "time"
 // min and max are the first and the longest wait before a stream is made again,
 // healthy is how long a stream must stay up before the wait starts over, and
 // created is how long the server has to confirm a watch.
+func SetConnectMaxDelay(d time.Duration) (restore func()) {
+	old := connectMaxDelay
+	connectMaxDelay = d
+
+	return func() { connectMaxDelay = old }
+}
+
+// SetWatchTimings changes the delays of watches started after it.
 func SetWatchTimings(min, max, healthy, created time.Duration) (restore func()) {
 	oMin, oMax, oHealthy, oCreated := watchBackoffMin, watchBackoffMax, watchHealthy, watchCreated
 
