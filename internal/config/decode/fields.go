@@ -1,6 +1,7 @@
 package decode
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 )
@@ -185,6 +186,14 @@ func collect(rv reflect.Value, tagKey string, parse func(tag string) (Tag, error
 
 		if IsGroup(sf.Type) {
 			fields = append(fields, Field{GoName: sf.Name, Name: t.Name, Value: fv, Group: true, Options: t.Options, Common: fromCommon})
+
+			continue
+		}
+
+		// Only an embedded field gets here unexported. A group's own fields can
+		// be set, but the field itself can't: setting it would panic.
+		if !sf.IsExported() {
+			problems = append(problems, Problem{GoName: sf.Name, Name: t.Name, Err: errors.New("an unexported embedded field can't be set")})
 
 			continue
 		}
