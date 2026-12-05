@@ -314,7 +314,7 @@ func (w *watcher) run(ctx context.Context, seen int64) {
 	// for: the watch ends, which the framework reports, and so does one fixed line.
 	defer func() {
 		if recover() != nil {
-			slog.Error("etcd watch stopped")
+			say(slog.LevelError, "etcd watch stopped")
 		}
 	}()
 
@@ -502,15 +502,15 @@ func (w *watcher) once(ctx context.Context, seen *int64) outcome {
 func (w *watcher) back() {
 	w.mu.Lock()
 
-	say := w.down && time.Since(w.restoredAt) >= w.healthy
-	if say {
+	now := w.down && time.Since(w.restoredAt) >= w.healthy
+	if now {
 		w.down, w.restoredAt = false, time.Now()
 	}
 
 	w.mu.Unlock()
 
-	if say {
-		slog.Info("etcd watch restored")
+	if now {
+		say(slog.LevelInfo, "etcd watch restored")
 	}
 }
 
@@ -571,7 +571,7 @@ func (w *watcher) backoff(ctx context.Context, why outcome) {
 	w.mu.Unlock()
 
 	if lost && ctx.Err() == nil {
-		slog.Warn("etcd watch lost")
+		say(slog.LevelWarn, "etcd watch lost")
 	}
 
 	d = d/2 + time.Duration(rand.Int64N(int64(d/2)+1))
@@ -588,9 +588,6 @@ func (w *watcher) backoff(ctx context.Context, why outcome) {
 // restored is called when a stream has stayed up for the healthy time: the wait
 // starts over, and a watch that was lost and not yet said to be back is.
 func (w *watcher) restored() {
-	// It runs on a timer, where a panic (in a log handler) would end the program.
-	defer func() { _ = recover() }()
-
 	w.mu.Lock()
 
 	w.wait = w.backoffMin
@@ -602,6 +599,14 @@ func (w *watcher) restored() {
 	w.mu.Unlock()
 
 	if was {
-		slog.Info("etcd watch restored")
+		say(slog.LevelInfo, "etcd watch restored")
 	}
+}
+
+// say logs one fixed line. The handler is the program's, and the watch runs on
+// goroutines where its panic would end the program, so a panic loses the line.
+func say(level slog.Level, text string) {
+	defer func() { _ = recover() }()
+
+	slog.Log(context.Background(), level, text)
 }

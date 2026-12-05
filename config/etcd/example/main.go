@@ -45,8 +45,9 @@
 //	ETCD_PASSWORD_FILE  a file that holds the password (or ETCD_PASSWORD)
 //
 // A certificate and a login need TLS. The CA, certificate, key and password files,
-// the directories that hold them and the ones their links lead to must not be
-// writable by group or others. A volume mounted for all to write (as a Kubernetes
+// the directories that hold them, those of every link the file name goes through
+// and the ones they lead to must not be writable by group or others. (A directory
+// higher up a path that is itself a link is not followed hop by hop.) A volume mounted for all to write (as a Kubernetes
 // ConfigMap may be) is refused: mount a Secret instead.
 //
 // Nothing here listens on a port: it loads its configuration and logs it.
@@ -77,6 +78,9 @@ import (
 // maxPEMFile is the largest certificate or key file that is read. A real one is a
 // few kilobytes.
 const maxPEMFile = 1 << 20
+
+// maxLinks is the most links a file name may go through.
+const maxLinks = 40
 
 // defaultPrefix is where the keys are unless ETCD_PREFIX says otherwise.
 const defaultPrefix = "/config"
@@ -303,9 +307,9 @@ func certificate(certPath, keyPath string) ([]tls.Certificate, error) {
 
 // trusted reads a file that decides whom the program trusts, or who it is. It must
 // be a regular file (opening a pipe would wait for a writer) of at most maxPEMFile
-// bytes, and neither it, its directory nor the directory a link leads to may be
-// writable by group or others (a sticky directory, as a mounted secret has, is
-// fine). The reasons name the variable, never the path or what is in it.
+// bytes, and neither it nor any of its directories (see holders) may be writable by
+// group or others (a sticky directory, as a mounted secret has, is fine). The
+// reasons name the variable, never the path or what is in it.
 func trusted(variable, path string) ([]byte, error) {
 	unreadable := errors.New(variable + " is not a file that can be read")
 
@@ -326,14 +330,15 @@ func trusted(variable, path string) ([]byte, error) {
 		return nil, unreadable
 	}
 
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
+	dirs, end, err := holders(path)
+	if err != nil || !os.SameFile(file, end) {
+		// The file that was opened is not the one the links now lead to.
 		return nil, unreadable
 	}
 
 	loose := open(file.Mode())
 
-	for _, name := range []string{filepath.Dir(path), filepath.Dir(target)} {
+	for _, name := range dirs {
 		dir, err := os.Stat(name)
 		if err != nil {
 			return nil, unreadable
@@ -352,6 +357,50 @@ func trusted(variable, path string) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// holders follows path one link at a time and returns the directory of every name
+// on the way, and of what it resolves to in the end, with the file found there.
+// Whoever can write any of them chooses the file. Names are joined as the system
+// reads them, never cleaned: ".." after a linked directory is not its parent.
+func holders(path string) ([]string, os.FileInfo, error) {
+	var dirs []string
+
+	for name := path; len(dirs) <= maxLinks; {
+		dir, _ := filepath.Split(name)
+		if dir == "" {
+			dir = "." + string(filepath.Separator)
+		}
+
+		dirs = append(dirs, dir)
+
+		info, err := os.Lstat(name)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		if info.Mode()&os.ModeSymlink == 0 {
+			resolved, err := filepath.EvalSymlinks(name)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			return append(dirs, filepath.Dir(resolved)), info, nil
+		}
+
+		target, err := os.Readlink(name)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		if !filepath.IsAbs(target) {
+			target = dir + target
+		}
+
+		name = target
+	}
+
+	return nil, nil, errors.New("too many links")
 }
 
 // open reports whether group or others may write. Windows has no such bits.

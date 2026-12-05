@@ -24,7 +24,7 @@ Configuration comes from four **layers**, in an order the framework fixes (lowes
 | Layer | Marker (`config`) | Default |
 |---|---|---|
 | Document | `DocumentLayer` | nothing: no file is read unless the program names it |
-| Remote | `RemoteLayer` | `etcd.New(client, prefix)` (`config/etcd`) |
+| Remote | `RemoteLayer` | nothing (`config/etcd` is a provider for it) |
 | Environment | `EnvironmentLayer` | `env.New()` |
 | Command | `CommandLayer` | `flags.New(flags.WithArgs(args))`, only when the program gave `foundation.WithArgs` |
 
