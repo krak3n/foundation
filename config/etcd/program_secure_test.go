@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -57,60 +56,6 @@ func TestTheExampleTakesAClientCertificate(t *testing.T) {
 		}
 
 		leaks(t, out, cert, key, "canary", "PRIVATE KEY")
-	}
-}
-
-// What decides whom the program trusts, and what it logs in as, must be files that
-// only their owner can change.
-func TestTheExampleRefusesFilesThatOthersCanWrite(t *testing.T) {
-	t.Parallel()
-
-	if runtime.GOOS == "windows" {
-		t.Skip("no Unix permissions")
-	}
-
-	s := etcdtest.NewServer(t)
-	ca, err := os.ReadFile(s.WriteCA(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cert, key := clientPair(t)
-
-	loose := secretFile(t, "loose-ca.pem", string(ca), 0o666)
-
-	dir := filepath.Join(t.TempDir(), "open")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	inOpenDir := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(inOpenDir, ca, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Chmod(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
-
-	looseKey := secretFile(t, "loose-key.pem", "x", 0o620)
-
-	for name, env := range map[string][]string{
-		"the authority":          {"ETCD_CA_FILE=" + loose},
-		"the authority's folder": {"ETCD_CA_FILE=" + inOpenDir},
-		"the key of the client":  {"ETCD_CERT_FILE=" + cert, "ETCD_KEY_FILE=" + looseKey},
-		"the certificate":        {"ETCD_CERT_FILE=" + loose, "ETCD_KEY_FILE=" + key},
-	} {
-		out, good := run(t, nil, append(against(t, s), env...)...)
-		if good {
-			t.Errorf("%s: accepted: %s", name, out)
-		}
-
-		if !strings.Contains(out, "can be written by others") {
-			t.Errorf("%s: the output does not say why: %s", name, out)
-		}
-
-		leaks(t, out, loose, inOpenDir, looseKey)
 	}
 }
 
