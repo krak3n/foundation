@@ -43,6 +43,19 @@
 // its own. The role the client logs in as should be able to read the keys of its
 // program and nothing else (see SECURITY.md).
 //
+// For a real cluster, give Dial the files and a login (a login needs TLS):
+//
+//	client, err := etcd.Dial(etcd.Config{
+//		Endpoints:    []string{"etcd-1.internal:2379", "etcd-2.internal:2379"},
+//		CAFile:       "/run/secrets/etcd/ca.pem",
+//		CertFile:     "/run/secrets/etcd/client.pem",
+//		KeyFile:      "/run/secrets/etcd/client-key.pem",
+//		Username:     "shop",
+//		PasswordFile: "/run/secrets/etcd/password",
+//	})
+//
+// Each file must be one that only its owner can change: see [Config].
+//
 // Its log is the program's choice, as options of [Dial]: [WithSlogLogger] writes
 // it to a [log/slog] logger, with every entry escaped, cut and limited to 16
 // fields, and [WithLogger] gives the client a zap logger as it is, so what the

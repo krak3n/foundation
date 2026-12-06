@@ -15,9 +15,11 @@ import (
 	"go.krak3n.dev/foundation/config/etcd/etcdtest"
 )
 
-// The example is a program for a real cluster. It can't carry the fake (nothing but
-// tests may import it), so a test builds it once, starts a fake, and runs it as a
-// process with only the environment the test gives it, as an operator would.
+// The example is a program for an etcd on this machine. It can't carry the fake
+// (nothing but tests may import it), so a test builds it once, starts a fake, and
+// runs it as a process with only the environment the test gives it, as an operator
+// would. It reads one variable, ETCD_ENDPOINT, and stays running until it is
+// interrupted: it restarts when a key under /config/shop/ changes.
 
 var (
 	programOnce sync.Once
@@ -58,21 +60,23 @@ func program(t *testing.T) string {
 	return programBin
 }
 
-// exampleFile is the JSON document the example reads, by absolute path.
-func exampleFile(t *testing.T) string {
+// local is a fake etcd that speaks plain text on loopback, which is all the example
+// connects to.
+func local(t *testing.T) *etcdtest.Server {
 	t.Helper()
 
-	abs, err := filepath.Abs("example/config.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	return etcdtest.NewServer(t, etcdtest.WithPlaintext())
+}
 
-	return abs
+// against is the environment that points the example at the fake.
+func against(s *etcdtest.Server, extra ...string) []string {
+	return append([]string{"ETCD_ENDPOINT=" + s.Endpoint()}, extra...)
 }
 
 // run starts the example with the given arguments and only the given environment
-// (nothing is inherited but PATH), and returns what it printed and whether it
-// succeeded.
+// (nothing is inherited but PATH) and waits for it to end by itself, which it does
+// for a dry run, for help and for a mistake. It returns what it printed and whether
+// it succeeded.
 func run(t *testing.T, args []string, env ...string) (string, bool) {
 	t.Helper()
 
@@ -95,26 +99,13 @@ func run(t *testing.T, args []string, env ...string) (string, bool) {
 	return out.String(), err == nil
 }
 
-// against is the environment that points the example at a fake over TLS, with the
-// file that holds its authority, and at the example's own JSON document.
-func against(t *testing.T, s *etcdtest.Server, extra ...string) []string {
-	t.Helper()
-
-	return append([]string{
-		"EXAMPLE_CONFIG=" + exampleFile(t),
-		"ETCD_ENDPOINTS=" + s.Endpoint(),
-		"ETCD_CA_FILE=" + s.WriteCA(t),
-	}, extra...)
-}
-
 // shows reports whether the output says key has value, in whatever form the log
 // handler writes it (key=value, key="value" or JSON).
 func shows(out, key, value string) bool {
 	return regexp.MustCompile(`(?:^|\s|\{|,)"?` + regexp.QuoteMeta(key) + `"?["=:\s]+"?` + regexp.QuoteMeta(value) + `(?:"|\s|$|,|\})`).MatchString(out)
 }
 
-// seed is the keys of the example's function, "shop" then "api", under the default
-// prefix.
+// seed is the keys of the example's function, "shop" then "api", under /config.
 func seed(s *etcdtest.Server, field, value string) {
 	s.Put("/config/shop/api/"+field, value)
 }
@@ -129,4 +120,15 @@ func leaks(t *testing.T, out string, values ...string) {
 			t.Errorf("the output repeats %q: %s", v, out)
 		}
 	}
+}
+
+// askedToWatch reports whether the fake was asked for a watch.
+func askedToWatch(s *etcdtest.Server) bool {
+	for _, c := range s.Calls() {
+		if strings.HasSuffix(c.Method, "/Watch") {
+			return true
+		}
+	}
+
+	return false
 }
