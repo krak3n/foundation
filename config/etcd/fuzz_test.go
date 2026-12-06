@@ -71,7 +71,7 @@ func FuzzPrefix(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, prefix string) {
-		p := etcd.New(nil, prefix)
+		p := etcd.New(prefix)
 
 		var dst fuzzConfig
 
@@ -122,7 +122,7 @@ func FuzzPath(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, root, name string) {
-		p := etcd.New(nil, "/p")
+		p := etcd.New("/p")
 
 		var dst fuzzConfig
 

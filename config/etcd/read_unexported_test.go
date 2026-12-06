@@ -21,7 +21,7 @@ func TestAnUnexportedEmbeddedFieldIsAProblemNotAPanic(t *testing.T) {
 		hiddenName `config:"name"`
 	}
 
-	if err := etcd.New(s.Client(t), "/p").Unmarshal([]string{"svc"}, &dst); err == nil {
+	if err := etcd.New("/p", etcd.WithClient(s.Client(t))).Unmarshal([]string{"svc"}, &dst); err == nil {
 		t.Error("a field that can't be set was accepted")
 	}
 }

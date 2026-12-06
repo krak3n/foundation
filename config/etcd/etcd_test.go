@@ -531,7 +531,7 @@ func TestAClosedClientIsAnErrorNotAPanic(t *testing.T) {
 
 	s := etcdtest.NewServer(t)
 	c := s.Client(t)
-	p := etcd.New(c, "/p")
+	p := etcd.New("/p", etcd.WithClient(c))
 
 	_ = c.Close()
 
@@ -544,7 +544,7 @@ func TestAClosedClientIsAnErrorNotAPanic(t *testing.T) {
 func TestNoClientIsAnErrorNotAPanic(t *testing.T) {
 	t.Parallel()
 
-	p := etcd.New(nil, "/p")
+	p := etcd.New("/p")
 
 	var got serverConfig
 	if err := p.Unmarshal([]string{"svc"}, &got); err == nil {

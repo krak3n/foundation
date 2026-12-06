@@ -6,7 +6,7 @@
 //	make etcd-up          # from the repository root; waits until etcd answers
 //	make etcd-put KEY=/config/shop/api/region VALUE=eu-west
 //	cd config/etcd        # a module of its own, so run it from here
-//	go run ./example --api --timeout 4s
+//	ETCD_HOST=127.0.0.1:2379 go run ./example --api --timeout 4s
 //
 // Then change a key from another terminal, and the program loads again:
 //
@@ -16,8 +16,7 @@
 //
 // A key is /config/<function path>/<field>: the function is "shop" then "api", so the
 // address is /config/shop/api/addr. A misspelt key under /config/shop/ stops the
-// program. The etcd to connect to is ETCD_ENDPOINT (default 127.0.0.1:2379), in plain
-// text on this machine only. For a real cluster see the documentation of etcd.Dial.
+// program. For a real cluster see the options of etcd.New (WithTLSFiles, WithLogin).
 package main
 
 import (
@@ -39,23 +38,9 @@ type Config struct {
 }
 
 func main() {
-	endpoint, set := os.LookupEnv("ETCD_ENDPOINT")
-	if !set {
-		endpoint = "127.0.0.1:2379"
-	}
-
-	// The client has to exist before anything is loaded. It does not connect until
-	// it is used, so help needs no etcd.
-	client, err := etcd.Dial(etcd.Config{Endpoints: []string{endpoint}, Plaintext: true})
-	if err != nil {
-		// A fixed reason: what was set is never repeated.
-		slog.Error("etcd is not set up", slog.String("err", err.Error()))
-		os.Exit(1)
-	}
-
-	defer func() { _ = client.Close() }()
-
-	remote := etcd.New(client, "/config")
+	// Plain text, to an etcd on this machine only: Dial refuses anything else.
+	remote := etcd.New("/config", etcd.WithEndpoints(os.Getenv("ETCD_HOST")), etcd.WithPlaintext())
+	defer func() { _ = remote.Close() }()
 
 	foundation.Run("shop", func(f *foundation.F) {
 		// Started first, so stopped last: Ctrl-C ends the program.

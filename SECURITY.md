@@ -39,9 +39,11 @@ the library treats as trusted (see "Security" in CONFIG.md for what that means f
 Whoever can write the keys a service reads chooses its configuration, so treat write access to
 etcd as access to the service.
 
-- Make the client with `etcd.Dial`. It requires TLS that verifies the cluster, sends no login
-  without TLS, uses no proxy and never lets the cluster change where it connects. A client you
-  make yourself has only what you give it.
+- Let `etcd.New` make the client (it uses `etcd.Dial`). It requires TLS that verifies the cluster,
+  sends no login without TLS, uses no proxy and never lets the cluster change where it connects.
+  With no options it connects to `127.0.0.1:2379` in plain text, for development only, and says so
+  once: give `WithEndpoints` and TLS in production. A client you make yourself (`WithClient`) has
+  only what you give it.
 - Give `etcd.Dial` the files (`CAFile`, `CertFile`, `KeyFile`, `PasswordFile`) rather than reading them
   yourself: it refuses one that group or others can write, or that sits in or is reached through
   a folder they can write, and it never repeats a path or what a file held.

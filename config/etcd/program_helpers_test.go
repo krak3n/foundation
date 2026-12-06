@@ -18,7 +18,7 @@ import (
 // The example is a program for an etcd on this machine. It can't carry the fake
 // (nothing but tests may import it), so a test builds it once, starts a fake, and
 // runs it as a process with only the environment the test gives it, as an operator
-// would. It reads one variable, ETCD_ENDPOINT, and stays running until it is
+// would. It reads one variable, ETCD_HOST, and stays running until it is
 // interrupted: it restarts when a key under /config/shop/ changes.
 
 var (
@@ -70,7 +70,7 @@ func local(t *testing.T) *etcdtest.Server {
 
 // against is the environment that points the example at the fake.
 func against(s *etcdtest.Server, extra ...string) []string {
-	return append([]string{"ETCD_ENDPOINT=" + s.Endpoint()}, extra...)
+	return append([]string{"ETCD_HOST=" + s.Endpoint()}, extra...)
 }
 
 // run starts the example with the given arguments and only the given environment

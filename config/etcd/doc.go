@@ -17,8 +17,15 @@
 // prefix, which for the strict check is the name of a key found in the cluster,
 // escaped and cut.
 //
-// The client's KV and Watcher must be the library's own: the provider reads below
-// them, so one with a wrapper, such as a namespace, is refused.
+// etcd.New("/services/shop") is the simple form. The provider makes its own client,
+// with [Dial], the first time it reads, checks or watches, and with no options that
+// is an etcd on this machine in plain text ([DefaultEndpoint]), which is for
+// development and is said once in the log. Options say anything else:
+// [WithEndpoints], [WithPlaintext], [WithTLS], [WithTLSFiles], [WithLogin],
+// [WithConfig] (everything at once) and [WithDialOptions]. [Provider.Close] closes
+// the client the provider made. [WithClient] gives a client made elsewhere, which the
+// caller closes; its KV and Watcher must be the library's own, as the provider reads
+// below them, so one with a wrapper, such as a namespace, is refused.
 //
 // With foundation.WithStrictConfig the provider also checks, once everything has
 // loaded, for keys under the root that nothing asked for (a misspelt key is
@@ -43,16 +50,17 @@
 // its own. The role the client logs in as should be able to read the keys of its
 // program and nothing else (see SECURITY.md).
 //
-// For a real cluster, give Dial the files and a login (a login needs TLS):
+// For a real cluster, give the endpoints, the files and a login (a login needs TLS):
 //
-//	client, err := etcd.Dial(etcd.Config{
+//	remote := etcd.New("/services/shop", etcd.WithConfig(etcd.Config{
 //		Endpoints:    []string{"etcd-1.internal:2379", "etcd-2.internal:2379"},
 //		CAFile:       "/run/secrets/etcd/ca.pem",
 //		CertFile:     "/run/secrets/etcd/client.pem",
 //		KeyFile:      "/run/secrets/etcd/client-key.pem",
 //		Username:     "shop",
 //		PasswordFile: "/run/secrets/etcd/password",
-//	})
+//	}))
+//	defer remote.Close()
 //
 // Each file must be one that only its owner can change: see [Config].
 //
