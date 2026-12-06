@@ -62,7 +62,7 @@ test:
 # KEYS are taken as typed (make expands nothing in them) and go into single quotes, so
 # they must not contain one. ETCD_NAME is the container and the image tag, so lower case.
 ETCD_NAME ?= foundation-etcd-example
-# What etcd-get lists. Not ETCD_PREFIX, which the example reads from the environment.
+# What etcd-get lists: the keys of the example.
 KEYS ?= /config/
 # make would expand a $ in these as it exports them.
 unexport KEY VALUE KEYS

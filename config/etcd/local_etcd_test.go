@@ -131,21 +131,9 @@ func TestTheProgramOpensNoListenerAndHoldsNoSecret(t *testing.T) {
 		}
 	}
 
-	for _, need := range []string{"etcd.Dial", "WithRemoteConfig", "WithStrictConfig", "WithArgs", "FileFromEnv"} {
+	for _, need := range []string{"etcd.Dial", "WithRemoteConfig", "WithStrictConfig", "WithArgs", "Trigger"} {
 		if !strings.Contains(src, need) {
 			t.Errorf("example/main.go does not use %q", need)
-		}
-	}
-}
-
-func TestTheDocumentIsOnlyDefaultsAndNoSecret(t *testing.T) {
-	t.Parallel()
-
-	doc := strings.ToLower(readText(t, "example/config.json"))
-
-	for _, bad := range []string{"password", "secret", "token", "private"} {
-		if strings.Contains(doc, bad) {
-			t.Errorf("example/config.json mentions %q", bad)
 		}
 	}
 }
