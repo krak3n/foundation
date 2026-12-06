@@ -77,11 +77,35 @@ type Config struct {
 	// cannot be combined with TLS, or with a login.
 	Plaintext bool
 
+	// CAFile, CertFile and KeyFile make the TLS settings from files, instead of TLS:
+	// CAFile is a PEM file with the certificate of the authority that made the
+	// cluster's certificate, and CertFile and KeyFile are the client's certificate
+	// and its key, for a cluster that asks for one (both or neither). With a
+	// CertFile and no CAFile the roots are the system's. With none of the three
+	// there are no files, and TLS is required as before: to trust the system's roots
+	// and present no certificate, give TLS. The settings verify the server and allow
+	// no version before TLS 1.2. They cannot be combined with TLS or Plaintext.
+	//
+	// What these files hold decides whom the program trusts, so each must be a
+	// regular file of at most 1 MiB that neither group nor others can write, in a
+	// folder that they can't write either, and so must the folder of every link the
+	// name goes through and of what it leads to (a sticky folder, as a mounted secret
+	// has, is fine; Windows has no such bits). Anything else is refused, by a reason
+	// that names the setting and never the path or what the file held.
+	CAFile   string
+	CertFile string
+	KeyFile  string
+
 	// Username and Password log in to a cluster that has authentication on. Either
 	// both or neither. They need TLS, as everything the client sends is readable
 	// without it.
 	Username string
 	Password string
+
+	// PasswordFile is the password in a file, for a secret that is mounted rather
+	// than put in the environment. It is held to the rules of CAFile, and its
+	// trailing newlines are removed. It is used in place of Password, never beside it.
+	PasswordFile string
 
 	// Timeout bounds the login, the only thing the client waits for when it is made.
 	// It is from MinTimeout to MaxTimeout, and zero means DefaultTimeout. The cluster
@@ -111,7 +135,11 @@ func (c Config) String() string {
 		b.WriteString(", plaintext")
 	}
 
-	if c.Username != "" || c.Password != "" {
+	if c.CAFile != "" || c.CertFile != "" || c.KeyFile != "" {
+		b.WriteString(", tls files")
+	}
+
+	if c.Username != "" || c.Password != "" || c.PasswordFile != "" {
 		b.WriteString(", login")
 	}
 
@@ -178,6 +206,12 @@ func Dial(cfg Config, opts ...DialOption) (*clientv3.Client, error) {
 
 	if timeout < MinTimeout || timeout > MaxTimeout {
 		return nil, invalid("invalid timeout: it must be between " + MinTimeout.String() + " and " + MaxTimeout.String())
+	}
+
+	// The files first: what they hold is then checked like anything given in code.
+	cfg, err := withFiles(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	tlsConfig, err := checkTLS(cfg)
