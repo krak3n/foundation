@@ -36,7 +36,9 @@
 // The client is made with [Dial], which refuses what would make it unsafe: no TLS
 // (a cluster on this machine may be reached in plain text, if asked), TLS that
 // does not verify the cluster, a login without TLS, an endpoint that says more
-// than a host and a port. It limits what the client receives and sends, never
+// than a host and a port, and a file of the settings (CAFile, CertFile, KeyFile,
+// PasswordFile) that group or others can write or that is reached through a folder
+// they can write. It limits what the client receives and sends, never
 // lets the cluster or a proxy variable change where it goes, and says nothing on
 // its own. The role the client logs in as should be able to read the keys of its
 // program and nothing else (see SECURITY.md).

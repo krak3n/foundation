@@ -42,6 +42,9 @@ etcd as access to the service.
 - Make the client with `etcd.Dial`. It requires TLS that verifies the cluster, sends no login
   without TLS, uses no proxy and never lets the cluster change where it connects. A client you
   make yourself has only what you give it.
+- Give `etcd.Dial` the files (`CAFile`, `CertFile`, `KeyFile`, `PasswordFile`) rather than reading them
+  yourself: it refuses one that group or others can write, or that sits in or is reached through
+  a folder they can write, and it never repeats a path or what a file held.
 - Give each service a user that can read its own keys and nothing else. The strict check and the
   watch read the names under `<prefix>/<root>/`, so allow that range:
 
