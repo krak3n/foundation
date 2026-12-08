@@ -45,6 +45,32 @@ func (l *layers) providers() []config.Provider {
 	return out
 }
 
+// add puts p in the one layer it says it belongs to.
+func (l *layers) add(p config.Provider) error {
+	if readsCommandLine(p) {
+		return errors.New("reads the command line, which WithArgs sets up")
+	}
+
+	d, isDocument := p.(config.DocumentLayer)
+	r, isRemote := p.(config.RemoteLayer)
+	e, isEnvironment := p.(config.EnvironmentLayer)
+
+	switch {
+	case isDocument && !isRemote && !isEnvironment:
+		l.document = append(l.document, d)
+	case isRemote && !isDocument && !isEnvironment:
+		l.remote = append(l.remote, r)
+	case isEnvironment && !isDocument && !isRemote:
+		l.environment = append(l.environment, e)
+	case !isDocument && !isRemote && !isEnvironment:
+		return errors.New("does not say which layer it belongs to")
+	default:
+		return errors.New("says it belongs to more than one layer")
+	}
+
+	return nil
+}
+
 // layerOption adds providers to a layer, or replaces it, when the options have all
 // been given: the options are recorded and applied in the order they were given,
 // on top of the defaults, once the whole list is known (see
@@ -155,7 +181,8 @@ func SetCommandConfig(providers ...config.CommandLayer) Option {
 // from their defaults (the environment, and flags if [WithArgs] was used; no
 // file), the options are applied in the order they were given, and the layers are joined in their fixed order.
 // Everything that looks at the providers (Load, help, the strict check, the keys
-// named for a missing field) reads the one list this makes.
+// named for a missing field) reads the one list this makes, which the root
+// function can change ([Config.Add], [Config.Set]) until something loads from it.
 func (root *F) chooseProviders() error {
 	errs := slices.Clone(root.optionErrs)
 
@@ -217,6 +244,7 @@ func (root *F) chooseProviders() error {
 		return err
 	}
 
+	root.cfg.layers = &l
 	root.providers = l.providers()
 
 	return nil

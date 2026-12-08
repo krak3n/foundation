@@ -109,6 +109,37 @@ foundation.Run("svc", fn, foundation.WithConfigProviders())
 
 Using it together with any layer option is a startup error: the program would be saying two things. Every consumer reads one list (`Load`, help, the strict check, the keys named for a missing required field), made in one place. The providers are held by the root of the tree, so every function sees them, and nothing is global, so tests can use different providers independently. Providers passed directly to `f.Load` bypass the tree's providers for that call.
 
+### Choosing providers in the root function
+
+The root function can also say where configuration comes from, with `f.Config()`:
+
+```go
+foundation.Run("shop", func(f *foundation.F) {
+	interrupt.Signals(f)
+
+	f.Config().Strict("SHOP_LEGACY_*")
+	f.Config().Add(json.File("/etc/shop/config.json", config.WithRestartOnChange()))
+
+	f.Run("api", func(f *foundation.F) {
+		cfg := Config{Addr: "127.0.0.1:8080"}
+		f.Config().Load(&cfg)
+	})
+})
+```
+
+- `Load` works in any function. It reads the same providers as `f.Load`.
+- `Add` puts each provider in the layer that it declares, after the providers that the layer holds. The flags of `WithArgs` stay on top.
+- `Set` replaces all the providers with yours, in your order. It keeps the command line. `Set()` reads the command line only.
+- `Strict` turns strict mode on. Its arguments are patterns for keys to ignore. You cannot turn strict mode off.
+
+Call `Add`, `Set` and `Strict` on the `f` of the root function, before it returns and before anything loads. A function that loads nothing, such as `interrupt.Signals`, can start first. A server that loads its configuration, such as `health.Server`, cannot.
+
+Each of these mistakes stops the program: a call from a child function, a call after the first load, no provider or a nil one for `Add`, a provider with no layer or two layers (`Add`), a command line provider, the same provider or file twice, a second `Set`, `Set` together with `Add`, and `Add` together with `WithConfigProviders`.
+
+**Restart on change.** `Add` and `Set` start the watch before they return, for files with `config.WithRestartOnChange()` and for a provider with the method `RestartTrigger(path []string) watch.Trigger`. The method returns nil when there is nothing to watch. It can be called more than once, and it must not contact or start anything: only the `Watch` of the trigger does that. If a watch cannot start, the program stops and the call does not return. Give such a provider to `Add` or `Set`: the program stops if you give it to an option of `Run`, or to `Load` only.
+
+Each instance of a restarted program runs the root function again, so it makes these calls again.
+
 ## Providers
 
 ```go
