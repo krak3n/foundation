@@ -92,27 +92,43 @@ func WithTimeout(d time.Duration) Option {
 // A Provider reads configuration from etcd. It is safe for concurrent use and
 // gives the same answer when asked again, for as long as the keys are the same.
 type Provider struct {
-	client  *clientv3.Client
 	prefix  string
 	timeout time.Duration
+
+	// How to connect, from the options: a client of the caller's, or the settings
+	// of Dial. The client that was made is below, under clientMu.
+	cfg           Config
+	dialOpts      []DialOption
+	targeted      bool // an option said where to connect or how to trust it: no default
+	connectionSet bool // an option said how to connect: not with WithClient
+	given         *clientv3.Client
+	hasGiven      bool
+
+	clientMu sync.Mutex
+	made     *clientv3.Client
+	closed   bool
+	warned   bool
 
 	mu         sync.Mutex
 	asked      map[string]struct{}
 	overflowed bool // more keys were asked for than maxAsked: Check then fails, for good
 }
 
-// New makes a provider that reads the keys under prefix with client. The prefix is
-// required and is checked when the provider is used (as a path is by a file
-// provider): it starts with a slash, is not only a slash, does not end in one, has
-// no empty, "." or ".." segment, no control, format or space characters, and is
-// valid UTF-8 of at most MaxPrefixBytes.
+// New makes a provider that reads the keys under prefix. The prefix is required and
+// is checked when the provider is used (as a path is by a file provider): it starts
+// with a slash, is not only a slash, does not end in one, has no empty, "." or ".."
+// segment, no control, format or space characters, and is valid UTF-8 of at most
+// MaxPrefixBytes.
 //
-// The client's KV and Watcher must be the library's own. The provider reads on the
-// client's connection, below them, so a wrapper (a namespace, say) would be
-// ignored: a client with one is refused when the provider is used. Give the
-// namespace as part of the prefix instead.
-func New(client *clientv3.Client, prefix string, opts ...Option) *Provider {
-	p := &Provider{client: client, prefix: prefix, timeout: DefaultTimeout}
+// The provider makes its client itself, the first time it reads, checks or watches
+// (describing, as help does, needs none), with [Dial]: with no options that is an
+// etcd on this machine in plain text ([DefaultEndpoint]), which is for development.
+// The options say anything else: [WithEndpoints], [WithPlaintext], [WithTLS],
+// [WithTLSFiles], [WithLogin], [WithConfig] and [WithDialOptions], or [WithClient]
+// for a client made elsewhere. A mistake in them is an error when the client is
+// first needed. Close the provider when the program ends.
+func New(prefix string, opts ...Option) *Provider {
+	p := &Provider{prefix: prefix, timeout: DefaultTimeout}
 
 	Options(opts).apply(p)
 
@@ -268,13 +284,9 @@ func (p *Provider) Check(root []string) error {
 	return errors.Join(errs...)
 }
 
-// check says what is wrong with the client, the prefix and the timeout, if
-// anything.
+// check says what is wrong with the prefix and the timeout, if anything. It needs
+// no client.
 func (p *Provider) check() error {
-	if p.client != nil && (!own(p.client.KV) || !own(p.client.Watcher)) {
-		return invalid("the client's KV or Watcher is wrapped, which would be ignored: use a client without the wrapper")
-	}
-
 	if p.timeout < MinTimeout || p.timeout > MaxTimeout {
 		return invalid("invalid timeout: it must be between " + MinTimeout.String() + " and " + MaxTimeout.String())
 	}
@@ -317,8 +329,9 @@ func (p *Provider) read(leaves []leaf) (values []*string, err error) {
 		}
 	}()
 
-	if p.client == nil {
-		return nil, invalid("no client")
+	client, err := p.client()
+	if err != nil {
+		return nil, err
 	}
 
 	req := &etcdserverpb.TxnRequest{}
@@ -332,7 +345,7 @@ func (p *Provider) read(leaves []leaf) (values []*string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 
-	resp, err := clientv3.RetryKVClient(p.client).Txn(ctx, req, grpc.MaxCallRecvMsgSize(maxResponse), grpc.WaitForReady(true))
+	resp, err := clientv3.RetryKVClient(client).Txn(ctx, req, grpc.MaxCallRecvMsgSize(maxResponse), grpc.WaitForReady(true))
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
@@ -413,8 +426,9 @@ func (p *Provider) list(dir string) (keys []string, err error) {
 		}
 	}()
 
-	if p.client == nil {
-		return nil, invalid("no client")
+	client, err := p.client()
+	if err != nil {
+		return nil, err
 	}
 
 	req := &etcdserverpb.RangeRequest{
@@ -427,7 +441,7 @@ func (p *Provider) list(dir string) (keys []string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 
-	resp, err := clientv3.RetryKVClient(p.client).Range(ctx, req, grpc.MaxCallRecvMsgSize(maxCheckResponse), grpc.WaitForReady(true))
+	resp, err := clientv3.RetryKVClient(client).Range(ctx, req, grpc.MaxCallRecvMsgSize(maxCheckResponse), grpc.WaitForReady(true))
 	if err != nil {
 		return nil, failure(ctx, err)
 	}

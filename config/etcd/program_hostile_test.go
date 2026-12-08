@@ -6,7 +6,7 @@ import (
 )
 
 // The example reads one thing from the environment, in main, because the client has
-// to exist before the framework loads anything: the endpoint. It is input, so each
+// to exist before the framework loads anything: the endpoint, ETCD_HOST. It is input, so each
 // hostile one must stop the program, quickly, and never be repeated.
 func TestItRefusesHostileEndpointsWithoutRepeatingThem(t *testing.T) {
 	t.Parallel()
@@ -32,7 +32,7 @@ func TestItRefusesHostileEndpointsWithoutRepeatingThem(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			out, good := run(t, nil, "ETCD_ENDPOINT="+endpoint)
+			out, good := run(t, nil, "ETCD_HOST="+endpoint)
 			if good {
 				t.Fatalf("it started: %s", out)
 			}
@@ -43,9 +43,24 @@ func TestItRefusesHostileEndpointsWithoutRepeatingThem(t *testing.T) {
 				t.Errorf("a control character got through: %q", out)
 			}
 
-			if !strings.Contains(out, "etcd is not set up") {
+			if !strings.Contains(out, "could not start the watch") {
 				t.Errorf("the output does not say what is wrong: %s", out)
 			}
 		})
+	}
+}
+
+// Without the variable there is no endpoint, and that stops startup: a program that
+// forgot to say where etcd is must not guess.
+func TestItRefusesToGuessWhereEtcdIs(t *testing.T) {
+	t.Parallel()
+
+	out, good := run(t, nil)
+	if good {
+		t.Fatalf("it started with no endpoint: %s", out)
+	}
+
+	if !strings.Contains(out, "could not start the watch") {
+		t.Errorf("the output does not say what is wrong: %s", out)
 	}
 }

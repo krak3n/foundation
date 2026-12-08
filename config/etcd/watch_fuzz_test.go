@@ -74,7 +74,7 @@ func FuzzWatchResponses(f *testing.F) {
 	}}
 
 	s := etcdtest.NewServer(f, etcdtest.WithWatch(w))
-	provider := etcd.New(s.Client(f), "/p")
+	provider := etcd.New("/p", etcd.WithClient(s.Client(f)))
 
 	f.Fuzz(func(t *testing.T, script []byte) {
 		if len(script) > 256 {

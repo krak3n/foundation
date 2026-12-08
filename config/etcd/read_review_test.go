@@ -29,13 +29,13 @@ func TestAWrappedClientIsRefused(t *testing.T) {
 			c := s.Client(t)
 			c.KV = namespace.NewKV(c.KV, "/tenant1")
 
-			return etcd.New(c, "/p")
+			return etcd.New("/p", etcd.WithClient(c))
 		},
 		"watcher": func(s *etcdtest.Server, t *testing.T) *etcd.Provider {
 			c := s.Client(t)
 			c.Watcher = namespace.NewWatcher(c.Watcher, "/tenant1")
 
-			return etcd.New(c, "/p")
+			return etcd.New("/p", etcd.WithClient(c))
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -52,8 +52,9 @@ func TestAWrappedClientIsRefused(t *testing.T) {
 				t.Errorf("Unmarshal read %q, err %v", dst.Name, err)
 			}
 
-			if _, err := p.Describe([]string{"svc"}, &dst); err == nil {
-				t.Error("Describe accepted it")
+			// Describe reads nothing, so it needs no client and has nothing to refuse.
+			if _, err := p.Describe([]string{"svc"}, &dst); err != nil {
+				t.Errorf("Describe needs no client but failed: %v", err)
 			}
 
 			if err := p.Check([]string{"svc"}); err == nil {
@@ -117,7 +118,7 @@ func TestABadTagIsFoundInEmbeddedStructsAndTheFieldIsLeftAlone(t *testing.T) {
 		s.Put("/p/svc/a", "value-a")
 		s.Put("/p/svc/x", "value-x")
 
-		p := etcd.New(s.Client(t), "/p")
+		p := etcd.New("/p", etcd.WithClient(s.Client(t)))
 
 		if err := p.Unmarshal([]string{"svc"}, c.dst); err == nil {
 			t.Errorf("%s: no error", name)
@@ -133,7 +134,7 @@ func TestStructMistakesAreReportedWithAFailedRead(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New(s.Client(t), "/p", etcd.WithTimeout(200*time.Millisecond))
+	p := etcd.New("/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
 	s.Close()
 
 	var dst struct {
@@ -163,7 +164,7 @@ func TestThePrefixIsNeverShown(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put(prefix+"/svc/n", "not a number")
 
-	p := etcd.New(s.Client(t), prefix)
+	p := etcd.New(prefix, etcd.WithClient(s.Client(t)))
 
 	var dst struct {
 		N     int      `config:"n"`
@@ -206,7 +207,7 @@ func TestNamesThatDifferOnlyInCaseAreRefused(t *testing.T) {
 		B string `config:"Addr"`
 	}
 
-	_, err := etcd.New(nil, "/p").Describe([]string{"svc"}, &dst)
+	_, err := etcd.New("/p").Describe([]string{"svc"}, &dst)
 	if err == nil || !strings.Contains(err.Error(), "B") {
 		t.Errorf("err = %v", err)
 	}
@@ -219,7 +220,7 @@ func TestAKeyThatIsTooLongIsRefusedBeforeAnythingIsRead(t *testing.T) {
 
 	var dst oneName
 
-	err := etcd.New(s.Client(t), "/p").Unmarshal([]string{strings.Repeat("w", 1100)}, &dst)
+	err := etcd.New("/p", etcd.WithClient(s.Client(t))).Unmarshal([]string{strings.Repeat("w", 1100)}, &dst)
 	if err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("err = %.200v", err)
 	}
@@ -243,7 +244,7 @@ func TestCheckDoesNotCallTheKeyOfABadFieldUnknown(t *testing.T) {
 	s.Put("/p/svc/a", "1")
 	s.Put("/p/svc/Twice", "1")
 
-	p := etcd.New(s.Client(t), "/p")
+	p := etcd.New("/p", etcd.WithClient(s.Client(t)))
 
 	var dst struct {
 		C chan int `config:"c"`

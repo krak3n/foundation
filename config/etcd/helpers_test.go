@@ -40,7 +40,7 @@ func provider(t *testing.T, values map[string]string, prefix string, opts ...etc
 		s.Put(k, v)
 	}
 
-	return etcd.New(s.Client(t), prefix, opts...), s
+	return etcd.New(prefix, append([]etcd.Option{etcd.WithClient(s.Client(t))}, opts...)...), s
 }
 
 // fieldErrors lists every *config.FieldError inside err, however deeply it is
@@ -174,7 +174,7 @@ func hostile(t *testing.T, prefix string, fn func(context.Context, *etcdserverpb
 
 	s := etcdtest.NewServer(t, etcdtest.WithKV(hostileKV{txn: fn}))
 
-	return etcd.New(s.Client(t), prefix, opts...), s
+	return etcd.New(prefix, append([]etcd.Option{etcd.WithClient(s.Client(t))}, opts...)...), s
 }
 
 // manyFields makes a struct with n string fields named f0, f1, ...

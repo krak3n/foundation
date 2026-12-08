@@ -208,8 +208,15 @@ func Dial(cfg Config, opts ...DialOption) (*clientv3.Client, error) {
 		return nil, invalid("invalid timeout: it must be between " + MinTimeout.String() + " and " + MaxTimeout.String())
 	}
 
-	// The files first: what they hold is then checked like anything given in code.
-	cfg, err := withFiles(cfg)
+	// Where to connect first: it is what a caller gets wrong when a setting comes
+	// from somewhere that may be empty, and no file is opened for a mistake in it.
+	endpoints, err := checkEndpoints(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	// The files next: what they hold is then checked like anything given in code.
+	cfg, err = withFiles(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -220,11 +227,6 @@ func Dial(cfg Config, opts ...DialOption) (*clientv3.Client, error) {
 	}
 
 	if err := checkLogin(cfg); err != nil {
-		return nil, err
-	}
-
-	endpoints, err := checkEndpoints(cfg)
-	if err != nil {
 		return nil, err
 	}
 
