@@ -33,13 +33,39 @@ type configWatch struct {
 	asked bool
 }
 
-// chooseWatch looks at the providers for what is to be watched and checks it. The
-// reasons it gives are fixed: what a provider said is never in them, since it may
-// be a path that came from the environment.
+// chooseWatch looks at the providers the options of Run chose for what is to be
+// watched and checks it. A provider with a restart trigger of its own is refused,
+// as only [Config.Add] and [Config.Set] start one.
 func (root *F) chooseWatch() error {
-	var w configWatch
+	w, err := restartsOf(root.providers)
+	if err != nil {
+		return err
+	}
 
 	for i, p := range root.providers {
+		t, err := restartTrigger(p, root.Path())
+		if err != nil {
+			return fmt.Errorf("provider %d: %w", i+1, err)
+		}
+
+		if t != nil {
+			return fmt.Errorf("provider %d has a restart trigger, which only f.Config().Add or Set starts: give it to one of them", i+1)
+		}
+	}
+
+	root.configWatch = w
+	root.cfg.sources = len(w.sources)
+
+	return nil
+}
+
+// restartsOf asks the providers what is to be watched and checks it. The reasons it
+// gives are fixed: what a provider said is never in them, since it may be a path
+// that came from the environment.
+func restartsOf(providers []config.Provider) (configWatch, error) {
+	var w configWatch
+
+	for i, p := range providers {
 		r, ok := p.(config.Restartable)
 		if !ok || nilcheck.Is(p) {
 			continue
@@ -47,27 +73,25 @@ func (root *F) chooseWatch() error {
 
 		sources, asked, err := restartSources(r)
 		if err != nil {
-			return fmt.Errorf("provider %d: %w", i+1, err)
+			return configWatch{}, fmt.Errorf("provider %d: %w", i+1, err)
 		}
 
 		w.asked = w.asked || asked || len(sources) > 0
 
 		for j, s := range sources {
 			if err := checkSource(s); err != nil {
-				return fmt.Errorf("provider %d, source %d: %w", i+1, j+1, err)
+				return configWatch{}, fmt.Errorf("provider %d, source %d: %w", i+1, j+1, err)
 			}
 		}
 
 		if len(w.sources)+len(sources) > watch.MaxTriggers {
-			return fmt.Errorf("the providers want more than %d files or directories watched", watch.MaxTriggers)
+			return configWatch{}, fmt.Errorf("provider %d: the providers want more than %d files or directories watched", i+1, watch.MaxTriggers)
 		}
 
 		w.sources = append(w.sources, sources...)
 	}
 
-	root.configWatch = w
-
-	return nil
+	return w, nil
 }
 
 // restartSources asks a provider, which is code we don't control, and turns a
@@ -87,10 +111,18 @@ func restartSources(r config.Restartable) (sources []config.Source, asked bool, 
 }
 
 // asksToRestart says whether the provider asked to have the program restart on
-// change, by saying so or by having something to read.
-func asksToRestart(p config.Provider) bool {
+// change, by saying so, by having something to read or by having a trigger.
+func asksToRestart(p config.Provider, path []string) bool {
+	if nilcheck.Is(p) {
+		return false
+	}
+
+	if t, err := restartTrigger(p, path); t != nil || err != nil {
+		return true
+	}
+
 	r, ok := p.(config.Restartable)
-	if !ok || nilcheck.Is(p) {
+	if !ok {
 		return false
 	}
 
@@ -176,36 +208,43 @@ func trigger(s config.Source) watch.Trigger {
 // watched is, before it runs: nothing it loads can then change without being seen.
 func (root *F) watchConfig(setup Func) Func {
 	return func(f *F) {
-		w := root.configWatch
-
-		// A dry run, help and a candidate start nothing, as for any watch.
-		if !root.dryRun && !root.helping {
-			if len(w.sources) == 0 {
-				f.Log().Info("no configuration to watch", slog.String("why", "the providers that asked to restart on change have nothing to read"))
-			} else {
-				triggers := make([]watch.Trigger, 0, len(w.sources))
-				names := make([]string, 0, len(w.sources))
-
-				for _, s := range w.sources {
-					triggers = append(triggers, trigger(s))
-
-					if s.Label != "" {
-						names = append(names, s.Label)
-					} else {
-						names = append(names, s.Path)
-					}
-				}
-
-				f.Log().Info("watching configuration",
-					slog.Int("sources", len(w.sources)),
-					slog.String("names", clipReason(strings.Join(names, ", "))))
-
-				f.Watch(watch.Any(triggers...))
-			}
-		}
+		f.watchSources(root.configWatch)
 
 		setup(f)
 	}
+}
+
+// watchSources starts the watch of the files and directories that were asked for.
+func (f *F) watchSources(w configWatch) {
+	// A dry run, help and a candidate start nothing, as for any watch.
+	if f.root.dryRun || f.root.helping {
+		return
+	}
+
+	if len(w.sources) == 0 {
+		f.Log().Info("no configuration to watch", slog.String("why", "the providers that asked to restart on change have nothing to read"))
+
+		return
+	}
+
+	triggers := make([]watch.Trigger, 0, len(w.sources))
+	names := make([]string, 0, len(w.sources))
+
+	for _, s := range w.sources {
+		triggers = append(triggers, trigger(s))
+
+		if s.Label != "" {
+			names = append(names, s.Label)
+		} else {
+			names = append(names, s.Path)
+		}
+	}
+
+	f.Log().Info("watching configuration",
+		slog.Int("sources", len(w.sources)),
+		slog.String("names", clipReason(strings.Join(names, ", "))))
+
+	f.Watch(watch.Any(triggers...))
 }
 
 // refuseUnwatched fails when a provider that asked to restart the program is given
@@ -213,11 +252,11 @@ func (root *F) watchConfig(setup Func) Func {
 // watch it and the program would believe it reloads.
 func (f *F) refuseUnwatched(providers []config.Provider) {
 	for _, p := range providers {
-		if !asksToRestart(p) || inStack(f.root.providers, p) {
+		if !asksToRestart(p, f.root.Path()) || inStack(f.root.sharedProviders(false), p) {
 			continue
 		}
 
-		f.Fail(errors.New("a provider that asked to restart the program when its files change is not part of the configuration of the program, so nothing would watch it: give it to WithDocumentConfig or WithConfigProviders"))
+		f.Fail(errors.New("a provider that asked to restart the program when its files change is not part of the configuration of the program, so nothing would watch it: give it to f.Config().Add"))
 	}
 }
 

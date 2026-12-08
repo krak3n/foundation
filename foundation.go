@@ -125,6 +125,9 @@ type runState struct {
 	providers    []config.Provider
 	providersSet bool
 
+	// cfg says what the root function may still change of them ([F.Config]).
+	cfg configState
+
 	// layerOps are the layer options in the order they were given, applied on top
 	// of the default layers when the options are all known; layerUsed records that
 	// one was used, even a mistaken one, and optionErrs are the mistakes. See
@@ -252,7 +255,8 @@ func (root *F) instance(fn Func) bool {
 		fn = root.watchConfig(fn)
 	}
 
-	if optionsErr == nil && (root.strictConfig || root.dryRun || root.flags != nil) {
+	// Always, as the root function can turn strict mode on ([Config.Strict]).
+	if optionsErr == nil {
 		fn = root.startup(fn)
 	}
 

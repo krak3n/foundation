@@ -20,11 +20,11 @@ import (
 // value for are left as they are, so set defaults on dst before calling Load.
 //
 // Providers are applied in order and later ones override earlier ones. With no
-// providers given Load uses those chosen with [WithConfigProviders] on [Run], which
-// by default read environment variables (and flags with [WithArgs]), and any
-// documents named with [WithDocumentConfig]. Passing providers
-// uses only those, ignoring the ones set on Run, and they are not part of the
-// program's configuration: [WithStrictConfig] does not check them, and one that
+// providers given Load uses the program's: environment variables by default (and
+// flags with [WithArgs]), with what the options of [Run] or [Config.Add] and
+// [Config.Set] chose. Passing providers
+// uses only those, and they are not part of the
+// program's configuration: strict mode does not check them, and one that
 // asks to restart the program is refused. Nil providers are skipped.
 //
 // Fields tagged `config:"expand"`, which must be strings, are templates: any
@@ -48,7 +48,7 @@ import (
 func (f *F) Load(dst any, providers ...config.Provider) {
 	if len(providers) == 0 {
 		// Checked when the options were applied: none of these is nil.
-		providers = f.root.providers
+		providers = f.root.sharedProviders(true)
 	} else {
 		// A nil provider, a nil pointer inside the interface too, is skipped. This is
 		// the one place one can get in, so nothing below looks for it.
@@ -306,7 +306,7 @@ func (f *F) checkConfig() {
 	var problems []error
 
 	if f.root.strictConfig {
-		for _, p := range f.root.providers {
+		for _, p := range f.root.sharedProviders(false) {
 			checker, ok := p.(config.Checker)
 			if !ok {
 				continue

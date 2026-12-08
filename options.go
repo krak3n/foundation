@@ -90,6 +90,9 @@ func joinMistakes(errs ...error) error {
 // the same ones for every instance, and for the trial run of a restart beside the
 // live one: they are used again and at the same time, and the providers of this
 // module are written for it.
+//
+// The root function can replace them with [Config.Set]. [Config.Add] is refused
+// with this option, which has no layers to add to.
 func WithConfigProviders(providers ...config.Provider) Option {
 	return OptionFunc(func(f *F) {
 		f.providers = slices.Clone(providers)
@@ -159,6 +162,8 @@ func WithHelpOutput(w io.Writer) Option {
 // function must load its configuration before then: before it calls
 // [F.Parallel], as the built in components do. Variables belonging to a function
 // that loads later would be reported as unknown.
+//
+// The root function can turn the same check on with [Config.Strict].
 func WithStrictConfig() Option {
 	return OptionFunc(func(f *F) {
 		f.strictConfig = true
@@ -186,7 +191,7 @@ func WithStrictConfig() Option {
 // can change the environment or the file can add to them. A pattern that is
 // empty, or only stars, or has control characters or invalid UTF-8, or is longer
 // than 256 bytes, or more than 64 patterns, stops [Run] before the root function
-// starts.
+// starts. [Config.Strict] takes patterns too.
 func WithStrictIgnore(patterns ...string) Option {
 	return OptionFunc(func(f *F) {
 		f.strictIgnore = slices.Clone(patterns)

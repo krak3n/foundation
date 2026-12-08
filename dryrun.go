@@ -44,6 +44,9 @@ func (root *F) startup(setup Func) Func {
 		returned := false
 
 		defer func() {
+			// From here the configuration is what it is, and strict mode with it.
+			f.endConfigChanges()
+
 			if watchdog != nil {
 				watchdog.Stop()
 			}
