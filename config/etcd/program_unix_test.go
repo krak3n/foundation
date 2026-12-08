@@ -189,7 +189,7 @@ func TestOnSuccessItShowsNoConnectionDetails(t *testing.T) {
 func TestHelpNeedsNoEtcdAndContactsNothing(t *testing.T) {
 	t.Parallel()
 
-	// No environment at all: the default endpoint is not asked either.
+	// No environment at all: help reads nothing, so it needs no etcd.
 	for _, arg := range []string{"--help", "-h"} {
 		out, good := run(t, []string{arg})
 		if !good || !strings.Contains(out, "--timeout") {
@@ -218,7 +218,7 @@ func TestHelpNeedsNoEtcdAndContactsNothing(t *testing.T) {
 		}
 	}()
 
-	if out, good := run(t, []string{"--help"}, "ETCD_ENDPOINT="+l.Addr().String()); !good {
+	if out, good := run(t, []string{"--help"}, "ETCD_HOST="+l.Addr().String()); !good {
 		t.Errorf("help failed: %s", out)
 	}
 

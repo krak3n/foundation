@@ -18,7 +18,7 @@ func ExampleProvider_Describe() {
 	}
 
 	// A provider that is only asked where it would look needs no client.
-	p := etcd.New(nil, "/config")
+	p := etcd.New("/config")
 
 	keys, err := p.Describe([]string{"shop", "api"}, &Config{})
 	if err != nil {
@@ -56,27 +56,23 @@ func ExampleDial_refusals() {
 	// etcd: invalid endpoint 1: it has a character that is not allowed in a host and port
 }
 
-// A program makes the client with Dial, gives it to the remote layer, and turns on
-// strict mode so that a misspelt key in etcd stops startup. It is compiled, not run,
-// as it needs a cluster; example/main.go is the whole program.
+// A program gives the remote layer its endpoints and TLS (the provider makes the
+// client, and Close ends it), and turns on strict mode so that a misspelt key in etcd
+// stops startup. It is compiled, not run, as it needs a cluster; example/main.go is
+// the whole program.
 func ExampleProvider_Check() {
-	client, err := etcd.Dial(etcd.Config{
-		Endpoints: []string{"etcd.internal:2379"},
-		TLS:       &tls.Config{MinVersion: tls.VersionTLS13},
-	})
-	if err != nil {
-		fmt.Println(err)
+	remote := etcd.New("/config",
+		etcd.WithEndpoints("etcd.internal:2379"),
+		etcd.WithTLS(&tls.Config{MinVersion: tls.VersionTLS13}),
+	)
 
-		return
-	}
-
-	defer func() { _ = client.Close() }()
+	defer func() { _ = remote.Close() }()
 
 	foundation.Run("shop", func(f *foundation.F) {
 		// f.Load reads /config/shop/<function>/<field> from etcd, and the end of
 		// the root function checks that nothing under /config/shop/ was left unread.
 	},
-		foundation.WithRemoteConfig(etcd.New(client, "/config")),
+		foundation.WithRemoteConfig(remote),
 		foundation.WithStrictConfig(),
 	)
 }

@@ -25,10 +25,10 @@ func TestTheExampleStaysSmall(t *testing.T) {
 	}
 
 	if n := strings.Count(string(text), "os.Getenv(") + strings.Count(string(text), "os.LookupEnv("); n != 1 {
-		t.Errorf("example/main.go reads %d variables, want 1 (ETCD_ENDPOINT)", n)
+		t.Errorf("example/main.go reads %d variables, want 1 (ETCD_HOST)", n)
 	}
 
-	for _, gone := range []string{"ETCD_ENDPOINTS", "ETCD_WATCH", "ETCD_PLAINTEXT", "ETCD_CA_FILE", "ETCD_PREFIX", "EXAMPLE_CONFIG", "ETCD_USERNAME", "ETCD_PASSWORD", "ETCD_CERT_FILE", "ETCD_KEY_FILE"} {
+	for _, gone := range []string{"ETCD_ENDPOINT", "ETCD_WATCH", "ETCD_PLAINTEXT", "ETCD_CA_FILE", "ETCD_PREFIX", "EXAMPLE_CONFIG", "ETCD_USERNAME", "ETCD_PASSWORD", "ETCD_CERT_FILE", "ETCD_KEY_FILE"} {
 		if strings.Contains(string(text), gone) {
 			t.Errorf("example/main.go still mentions %s", gone)
 		}
@@ -70,8 +70,8 @@ func TestTheDocsSayWhatTheyShould(t *testing.T) {
 	t.Parallel()
 
 	for file, wants := range map[string][]string{
-		"example/main.go":   {"ETCD_ENDPOINT", "127.0.0.1:2379", "make etcd-up", "make etcd-put", "Ctrl-C"},
-		"doc.go":            {"CAFile", "CertFile", "KeyFile", "Username", "PasswordFile"},
+		"example/main.go":   {"ETCD_HOST=127.0.0.1:2379", "make etcd-up", "make etcd-put", "Ctrl-C"},
+		"doc.go":            {"etcd.New(", "WithEndpoints", "WithPlaintext", "WithConfig", "WithClient", "Close", "CAFile", "CertFile", "KeyFile", "Username", "PasswordFile"},
 		"../../SECURITY.md": {"config/etcd", "etcdctl role grant-permission", "etcd-up", "etcd.Dial", "PasswordFile"},
 		"../../CONFIG.md":   {"config/etcd", "make etcd-up"},
 	} {
@@ -93,7 +93,7 @@ func TestTheDocsSayWhatTheyShould(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		for _, gone := range []string{"ETCD_ENDPOINTS", "ETCD_WATCH", "EXAMPLE_CONFIG", "ETCD_PLAINTEXT", "ETCD_CA_FILE"} {
+		for _, gone := range []string{"ETCD_ENDPOINT", "ETCD_WATCH", "EXAMPLE_CONFIG", "ETCD_PLAINTEXT", "ETCD_CA_FILE"} {
 			if strings.Contains(string(text), gone) {
 				t.Errorf("%s still mentions %s, which the example no longer reads", file, gone)
 			}

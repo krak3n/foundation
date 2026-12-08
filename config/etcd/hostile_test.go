@@ -177,7 +177,7 @@ func TestAServerThatIsGoneIsAnError(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New(s.Client(t), "/p", etcd.WithTimeout(500*time.Millisecond))
+	p := etcd.New("/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(500*time.Millisecond))
 
 	s.Close()
 
@@ -539,7 +539,7 @@ func TestAnIntegerOutOfRangeKeepsItsCause(t *testing.T) {
 func TestAClientThatWasNotMadeByTheLibraryIsAnErrorNotAPanic(t *testing.T) {
 	t.Parallel()
 
-	p := etcd.New(&clientv3.Client{}, "/p")
+	p := etcd.New("/p", etcd.WithClient(&clientv3.Client{}))
 
 	var got serverConfig
 	if err := p.Unmarshal([]string{"svc"}, &got); err == nil {

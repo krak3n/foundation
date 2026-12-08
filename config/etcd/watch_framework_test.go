@@ -89,7 +89,7 @@ func TestAChangeInEtcdRestartsTheProgramWithTheNewValue(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put("/p/svc/a", "one")
 
-	remote := etcd.New(s.Client(t), "/p")
+	remote := etcd.New("/p", etcd.WithClient(s.Client(t)))
 	prog := newReloader()
 
 	go func() {
@@ -125,7 +125,7 @@ func TestABadEditIsRejectedAndTheRunningInstanceCarriesOn(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put("/p/svc/a", "one")
 
-	remote := etcd.New(s.Client(t), "/p")
+	remote := etcd.New("/p", etcd.WithClient(s.Client(t)))
 	prog := newReloader()
 
 	go func() {
@@ -207,7 +207,7 @@ func TestLosingEtcdDoesNotStopTheProgram(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put("/p/svc/a", "one")
 
-	remote := etcd.New(s.Client(t), "/p")
+	remote := etcd.New("/p", etcd.WithClient(s.Client(t)))
 	prog := newReloader()
 
 	go func() {
@@ -262,7 +262,7 @@ func TestAWatchThatCannotStartFailsTheProgram(t *testing.T) {
 	s := etcdtest.NewServer(t)
 
 	// A prefix that is not allowed: the start fails, as a bad provider does.
-	remote := etcd.New(s.Client(t), "not-absolute")
+	remote := etcd.New("not-absolute", etcd.WithClient(s.Client(t)))
 	prog := newReloader()
 
 	prog.run(remote)

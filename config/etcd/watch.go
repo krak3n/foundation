@@ -162,8 +162,9 @@ func (t *trigger) prepare(p *Provider, f interface{ Path() []string }) (err erro
 		return startError(err)
 	}
 
-	if p.client == nil {
-		return &watchError{reason: "no client"}
+	client, err := p.client()
+	if err != nil {
+		return startError(err)
 	}
 
 	if nilcheck.Is(f) {
@@ -199,7 +200,7 @@ func (t *trigger) prepare(p *Provider, f interface{ Path() []string }) (err erro
 
 	dir += "/"
 
-	t.client, t.timeout = p.client, p.timeout
+	t.client, t.timeout = client, p.timeout
 	t.key, t.end = dir, clientv3.GetPrefixRangeEnd(dir)
 
 	return nil

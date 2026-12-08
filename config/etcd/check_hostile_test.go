@@ -367,7 +367,7 @@ func TestCheckAServerThatNeverAnswersTimesOut(t *testing.T) {
 func TestCheckAClientThatWasNotMadeByTheLibraryIsAnErrorNotAPanic(t *testing.T) {
 	t.Parallel()
 
-	p := etcd.New(&clientv3.Client{}, "/p")
+	p := etcd.New("/p", etcd.WithClient(&clientv3.Client{}))
 
 	if err := checker(t, p).Check([]string{"svc"}); err == nil {
 		t.Error("no error")
