@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/krak3n/foundation/compare/config/etcd/v0.1.1...config/etcd/v0.2.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* **etcd:** the client is no longer the first argument of New. Replace New(client, prefix) with New(prefix, WithClient(client)), or let the provider make the client and say how with the new options.
+
+### Features
+
+* **etcd:** let dial read its tls and password files ([b6a1194](https://github.com/krak3n/foundation/commit/b6a1194bcb044cd835b92ab8f84b632d07b1d974))
+* **etcd:** make the provider build its own client ([d37c317](https://github.com/krak3n/foundation/commit/d37c3171a15e75fee40f7c003bc1d673b674e521))
+
 ## [0.1.1](https://github.com/krak3n/foundation/compare/config/etcd/v0.1.0...config/etcd/v0.1.1) (2026-12-05)
 
 
