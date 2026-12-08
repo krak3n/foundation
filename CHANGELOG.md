@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/krak3n/foundation/compare/v0.2.0...v0.3.0) (2026-12-08)
+
+
+### Features
+
+* **config:** let the root function choose its providers ([9af9b7e](https://github.com/krak3n/foundation/commit/9af9b7e35278b2e269e64b92fc7b58c1a79ee914))
+* **etcd:** let dial read its tls and password files ([b6a1194](https://github.com/krak3n/foundation/commit/b6a1194bcb044cd835b92ab8f84b632d07b1d974))
+
 ## [0.2.0](https://github.com/krak3n/foundation/compare/v0.1.0...v0.2.0) (2026-12-05)
 
 
