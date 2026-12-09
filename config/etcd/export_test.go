@@ -31,3 +31,15 @@ func SetWatchTimings(min, max, healthy, created time.Duration) (restore func()) 
 // LongestWaits is the longest the watch waits before it makes a lost stream again,
 // and Dial before it tries to connect again.
 func LongestWaits() (watch, connect time.Duration) { return watchBackoffMax, connectMaxDelay }
+
+// CloseTheClientBehindTheProvider closes the client that the provider made, without
+// the provider knowing, so that the provider's own Close of it fails (a client
+// closed twice reports an error).
+func CloseTheClientBehindTheProvider(p *Provider) {
+	p.clientMu.Lock()
+	defer p.clientMu.Unlock()
+
+	if p.made != nil {
+		_ = p.made.Close()
+	}
+}

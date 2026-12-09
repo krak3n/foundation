@@ -13,8 +13,8 @@ import (
 	"go.krak3n.dev/foundation/foundationtest"
 )
 
-// What a program does with the trigger: f.Watch(remote.Trigger(f)) in the root
-// function, before the configuration is loaded. A change in etcd makes the framework
+// What a program does with WithRestartOnChange: f.Config().Add(etcd.New(f, ...)) in
+// the root function, which starts the watch before the configuration is loaded. A change in etcd makes the framework
 // check the new configuration in a candidate and, when it is good, start the program
 // again; a bad one is rejected and the running instance carries on.
 //
@@ -33,16 +33,19 @@ type reloader struct {
 
 func newReloader() *reloader { return &reloader{values: make(chan string, 16)} }
 
-// run is the program, until a test calls stop.
-func (p *reloader) run(remote *etcd.Provider) {
+// run is the program, until a test calls stop. remote makes the provider from the
+// f of the root function, as a program does, so each instance has one of its own;
+// WithRestartOnChange is what starts the watch, before anything is read.
+func (p *reloader) run(remote func(f *foundation.F) *etcd.Provider) {
 	foundation.Run("svc", func(f *foundation.F) {
 		p.root.Store(f)
 
-		f.Watch(remote.Trigger(f))
+		f.Config().Strict()
+		f.Config().Set(remote(f), env.New(env.WithMap(nil)))
 
 		var got strictConfig
 
-		f.Load(&got)
+		f.Config().Load(&got)
 
 		if f.DryRun() {
 			return
@@ -50,12 +53,7 @@ func (p *reloader) run(remote *etcd.Provider) {
 
 		p.real.Add(1)
 		p.values <- got.A
-	},
-		foundation.WithRemoteConfig(remote),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))),
-		foundation.WithStrictConfig(),
-		foundation.WithRestartPolicy(fast),
-	)
+	}, foundation.WithRestartPolicy(fast))
 }
 
 // stop ends the program, from outside it.
@@ -89,7 +87,9 @@ func TestAChangeInEtcdRestartsTheProgramWithTheNewValue(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put("/p/svc/a", "one")
 
-	remote := etcd.New("/p", etcd.WithClient(s.Client(t)))
+	remote := func(f *foundation.F) *etcd.Provider {
+		return etcd.New(f, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
+	}
 	prog := newReloader()
 
 	go func() {
@@ -125,7 +125,9 @@ func TestABadEditIsRejectedAndTheRunningInstanceCarriesOn(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put("/p/svc/a", "one")
 
-	remote := etcd.New("/p", etcd.WithClient(s.Client(t)))
+	remote := func(f *foundation.F) *etcd.Provider {
+		return etcd.New(f, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
+	}
 	prog := newReloader()
 
 	go func() {
@@ -207,7 +209,9 @@ func TestLosingEtcdDoesNotStopTheProgram(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put("/p/svc/a", "one")
 
-	remote := etcd.New("/p", etcd.WithClient(s.Client(t)))
+	remote := func(f *foundation.F) *etcd.Provider {
+		return etcd.New(f, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
+	}
 	prog := newReloader()
 
 	go func() {
@@ -262,7 +266,9 @@ func TestAWatchThatCannotStartFailsTheProgram(t *testing.T) {
 	s := etcdtest.NewServer(t)
 
 	// A prefix that is not allowed: the start fails, as a bad provider does.
-	remote := etcd.New("not-absolute", etcd.WithClient(s.Client(t)))
+	remote := func(f *foundation.F) *etcd.Provider {
+		return etcd.New(f, "not-absolute", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
+	}
 	prog := newReloader()
 
 	prog.run(remote)
@@ -276,6 +282,19 @@ func TestAWatchThatCannotStartFailsTheProgram(t *testing.T) {
 	}
 
 	_, texts := logged(logs)
+
+	// It is the watch that failed, before anything was read: not a later read of a
+	// provider that was meant to be watched.
+	if !strings.Contains(strings.Join(texts, "\n"), "could not start the watch") {
+		t.Errorf("the failure was not the watch: %q", texts)
+	}
+
+	for _, c := range s.Calls() {
+		if strings.HasPrefix(c.Method, "/etcdserverpb.KV/") {
+			t.Errorf("the cluster was read (%s) by a program whose watch could not start", c.Method)
+		}
+	}
+
 	if strings.Contains(strings.Join(texts, "\n"), "not-absolute") {
 		t.Error("the log repeats the prefix")
 	}

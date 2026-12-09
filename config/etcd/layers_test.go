@@ -31,12 +31,16 @@ func TestTheRemoteLayerIsBetweenTheFileAndTheEnvironment(t *testing.T) {
 	var got cfg
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&got)
-	},
-		foundation.WithDocumentConfig(json.Raw([]byte(`{"svc": {"a": "file", "b": "file", "c": "file"}}`))),
-		foundation.WithRemoteConfig(p),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(map[string]string{"SVC_A": "env"}))),
-	)
+		// Given in the wrong order on purpose: each provider goes in the layer it
+		// says it belongs to, so the order of the call changes nothing.
+		f.Config().Add(
+			env.New(env.WithMap(map[string]string{"SVC_A": "env"})),
+			p,
+			json.Raw([]byte(`{"svc": {"a": "file", "b": "file", "c": "file"}}`)),
+		)
+
+		f.Config().Load(&got)
+	})
 
 	if codes := exit.Codes(); len(codes) != 0 {
 		t.Fatalf("exit codes %v", codes)
@@ -63,12 +67,11 @@ func TestAnUnreadableRemoteStopsStartup(t *testing.T) {
 	exit.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Add(json.Raw([]byte(`{"svc": {"a": "file"}}`)), p)
+
 		var got cfg
-		f.Load(&got)
-	},
-		foundation.WithDocumentConfig(json.Raw([]byte(`{"svc": {"a": "file"}}`))),
-		foundation.WithRemoteConfig(p),
-	)
+		f.Config().Load(&got)
+	})
 
 	if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 		t.Errorf("exit codes %v: the program must fail, not start on the file alone", codes)

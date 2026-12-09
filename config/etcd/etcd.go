@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.krak3n.dev/foundation/config"
+	"go.krak3n.dev/foundation/internal/nilcheck"
 	"go.krak3n.dev/foundation/internal/safetext"
 )
 
@@ -89,6 +91,18 @@ func WithTimeout(d time.Duration) Option {
 	return OptionFunc(func(p *Provider) { p.timeout = d })
 }
 
+// WithRestartOnChange makes the provider say when a key under its function changes,
+// so that the framework starts the program again: it is how a program asks for the
+// watch of [Provider.Trigger] without starting it by hand. It records the wish and
+// nothing else (New never contacts etcd); the framework asks the provider for the
+// trigger with [Provider.RestartTrigger], when the provider is given to
+// f.Config().Add or f.Config().Set, and starts it before anything is read. It
+// watches the keys of the root function, which is the function that makes the
+// provider.
+func WithRestartOnChange() Option {
+	return OptionFunc(func(p *Provider) { p.restart = true })
+}
+
 // A Provider reads configuration from etcd. It is safe for concurrent use and
 // gives the same answer when asked again, for as long as the keys are the same.
 type Provider struct {
@@ -104,6 +118,9 @@ type Provider struct {
 	given         *clientv3.Client
 	hasGiven      bool
 
+	restart bool  // WithRestartOnChange
+	fault   error // New was given an f it could not use: every use fails with it
+
 	clientMu sync.Mutex
 	made     *clientv3.Client
 	closed   bool
@@ -114,23 +131,38 @@ type Provider struct {
 	overflowed bool // more keys were asked for than maxAsked: Check then fails, for good
 }
 
-// New makes a provider that reads the keys under prefix. The prefix is required and
-// is checked when the provider is used (as a path is by a file provider): it starts
-// with a slash, is not only a slash, does not end in one, has no empty, "." or ".."
-// segment, no control, format or space characters, and is valid UTF-8 of at most
-// MaxPrefixBytes.
+// New makes a provider that reads the keys under prefix, and closes its own client
+// when the function that f belongs to stops. f is the f of the root function, which
+// is the one that adds the provider with f.Config().Add: a function that stops sooner
+// would close the client under the rest of the program. All New needs of f is
+// Cleanup, so a test can give it its *testing.T. An f that is nil (a nil pointer in
+// the interface too) or whose Cleanup panics is a mistake of the program's: New does
+// not stop, and every use of the provider fails, without contacting etcd.
+//
+// The prefix is required and is checked when the provider is used (as a path is by a
+// file provider): it starts with a slash, is not only a slash, does not end in one,
+// has no empty, "." or ".." segment, no control, format or space characters, and is
+// valid UTF-8 of at most MaxPrefixBytes.
 //
 // The provider makes its client itself, the first time it reads, checks or watches
 // (describing, as help does, needs none), with [Dial]: with no options that is an
 // etcd on this machine in plain text ([DefaultEndpoint]), which is for development.
 // The options say anything else: [WithEndpoints], [WithPlaintext], [WithTLS],
 // [WithTLSFiles], [WithLogin], [WithConfig] and [WithDialOptions], or [WithClient]
-// for a client made elsewhere. A mistake in them is an error when the client is
-// first needed. Close the provider when the program ends.
-func New(prefix string, opts ...Option) *Provider {
+// for a client made elsewhere, which the caller closes. A mistake in them is an
+// error when the client is first needed. [WithRestartOnChange] makes the program
+// start again when a key changes. [Provider.Close] stays for a program that wants to
+// close the client sooner.
+//
+// A program that restarts runs its root function for each instance, and so makes a
+// provider, and a client, for each: two for every restart, one for the candidate
+// that checks the change first and one for the instance that follows it.
+func New(f interface{ Cleanup(func()) }, prefix string, opts ...Option) *Provider {
 	p := &Provider{prefix: prefix, timeout: DefaultTimeout}
 
 	Options(opts).apply(p)
+
+	p.closeWith(f)
 
 	return p
 }
@@ -231,7 +263,7 @@ func (p *Provider) Unmarshal(path []string, dst any) error {
 // and joined with [errors.Join]. It is a typo detector: a key that differs in case
 // or spelling from the one a field reads is never read. Call it once every
 // function has loaded its configuration, as
-// [go.krak3n.dev/foundation.WithStrictConfig] does, since the keys of a function
+// [go.krak3n.dev/foundation.Config.Strict] does, since the keys of a function
 // that has not loaded yet look like typos.
 //
 // The keys asked for are remembered for as long as the provider lives, across the
@@ -284,9 +316,41 @@ func (p *Provider) Check(root []string) error {
 	return errors.Join(errs...)
 }
 
+// closeWith has f close the provider when its function stops, or, if f cannot be
+// used, makes every use of the provider fail.
+func (p *Provider) closeWith(f interface{ Cleanup(func()) }) {
+	if nilcheck.Is(f) {
+		p.fault = invalid("New was given no function to close the provider with")
+
+		return
+	}
+
+	// What f does is the program's: a panic in it is a mistake, not a crash, and
+	// what it said is not repeated.
+	defer func() {
+		if recover() != nil {
+			p.fault = invalid("the function given to New could not register the close of the provider")
+		}
+	}()
+
+	f.Cleanup(p.closeAtEnd)
+}
+
+// closeAtEnd is the cleanup of the function: it closes the provider, and says with
+// fixed text if that failed, as what the client says can name an address.
+func (p *Provider) closeAtEnd() {
+	if err := p.Close(); err != nil {
+		say(slog.LevelWarn, "etcd: could not close the client")
+	}
+}
+
 // check says what is wrong with the prefix and the timeout, if anything. It needs
 // no client.
 func (p *Provider) check() error {
+	if p.fault != nil {
+		return p.fault
+	}
+
 	if p.timeout < MinTimeout || p.timeout > MaxTimeout {
 		return invalid("invalid timeout: it must be between " + MinTimeout.String() + " and " + MaxTimeout.String())
 	}

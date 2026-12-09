@@ -69,7 +69,7 @@ func hostileRange(t *testing.T, prefix string, fn func(context.Context, *etcdser
 
 	s := etcdtest.NewServer(t, etcdtest.WithKV(hostileKV{rng: fn}))
 
-	return etcd.New(prefix, append([]etcd.Option{etcd.WithClient(s.Client(t))}, opts...)...), s
+	return etcd.New(t, prefix, append([]etcd.Option{etcd.WithClient(s.Client(t))}, opts...)...), s
 }
 
 func TestTheKeyLimitIsTheOneThatIsDocumented(t *testing.T) {

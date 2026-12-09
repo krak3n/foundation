@@ -65,7 +65,7 @@ func readsThrough(t *testing.T, c *clientv3.Client) error {
 		Addr string `config:"addr"`
 	}
 
-	if err := etcd.New("/p", etcd.WithClient(c), etcd.WithTimeout(2*time.Second)).Unmarshal([]string{"svc"}, &got); err != nil {
+	if err := etcd.New(t, "/p", etcd.WithClient(c), etcd.WithTimeout(2*time.Second)).Unmarshal([]string{"svc"}, &got); err != nil {
 		return err
 	}
 

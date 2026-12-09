@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -107,6 +108,42 @@ func (p *Provider) Trigger(f interface{ Path() []string }) watch.Trigger {
 
 	return t
 }
+
+// RestartTrigger is what the framework calls for a provider that was given
+// [WithRestartOnChange] and added with f.Config().Add or f.Config().Set: it returns
+// the trigger of the keys of the function with path, to be started before anything
+// is read, or nil when the provider was not asked to restart the program. It may be
+// called more than once. It starts nothing and contacts nothing, not even to make the
+// client: everything that can fail, a path that can't be watched, a provider that
+// was closed or that was given an f it could not use, or a cluster that can't be
+// read, is an error from the trigger's Watch, which the framework turns into a
+// failure of the program before anything is read. It keeps a copy of path. See
+// [Provider.Trigger] for what is watched.
+func (p *Provider) RestartTrigger(path []string) watch.Trigger {
+	if p == nil || !p.restart {
+		return nil
+	}
+
+	return &restartTrigger{p: p, path: slices.Clone(path)}
+}
+
+// A restartTrigger is what RestartTrigger returns: the trigger is made when it is
+// watched.
+type restartTrigger struct {
+	p    *Provider
+	path words
+}
+
+// Watch makes the trigger for the path and starts it.
+func (t *restartTrigger) Watch(ctx context.Context) (<-chan watch.Event, error) {
+	return t.p.Trigger(t.path).Watch(ctx)
+}
+
+// words is a path, for [Provider.Trigger].
+type words []string
+
+// Path returns a copy, as *foundation.F does.
+func (w words) Path() []string { return slices.Clone(w) }
 
 // A trigger is what Trigger returns.
 type trigger struct {

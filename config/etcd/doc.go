@@ -17,28 +17,47 @@
 // prefix, which for the strict check is the name of a key found in the cluster,
 // escaped and cut.
 //
-// etcd.New("/services/shop") is the simple form. The provider makes its own client,
-// with [Dial], the first time it reads, checks or watches, and with no options that
-// is an etcd on this machine in plain text ([DefaultEndpoint]), which is for
-// development and is said once in the log. Options say anything else:
-// [WithEndpoints], [WithPlaintext], [WithTLS], [WithTLSFiles], [WithLogin],
-// [WithConfig] (everything at once) and [WithDialOptions]. [Provider.Close] closes
-// the client the provider made. [WithClient] gives a client made elsewhere, which the
-// caller closes; its KV and Watcher must be the library's own, as the provider reads
-// below them, so one with a wrapper, such as a namespace, is refused.
+// A program makes the provider in its root function, from the f of that function,
+// and adds it:
 //
-// With foundation.WithStrictConfig the provider also checks, once everything has
+//	foundation.Run("shop", func(f *foundation.F) {
+//		f.Config().Strict()
+//		f.Config().Add(etcd.New(f, "/services/shop", etcd.WithRestartOnChange()))
+//
+//		// ...
+//	})
+//
+// etcd.New(f, "/services/shop") is the simple form. The provider closes its own
+// client when the root function stops, so f must be the root's: the f of a child that
+// stops sooner would close the client under the rest of the program. It needs only
+// f.Cleanup, so a test can give it its *testing.T. The provider makes its client with
+// [Dial], the first time it reads, checks or watches, and with no options that is an
+// etcd on this machine in plain text ([DefaultEndpoint]), which is for development and
+// is said once in the log. Options say anything else: [WithEndpoints],
+// [WithPlaintext], [WithTLS], [WithTLSFiles], [WithLogin], [WithConfig] (everything
+// at once) and [WithDialOptions]. [Provider.Close] closes the client sooner.
+// [WithClient] gives a client made elsewhere, which the caller closes; its KV and
+// Watcher must be the library's own, as the provider reads below them, so one with a
+// wrapper, such as a namespace, is refused.
+//
+// With f.Config().Strict() the provider also checks, once everything has
 // loaded, for keys under the root that nothing asked for (a misspelt key is
 // otherwise never read): one read of the names of the keys, never their values,
 // of at most MaxCheckKeys, reported relative to the prefix, so "svc/adrr". The
 // role that reads must be allowed to read the whole range under the root.
 //
-// [Provider.Trigger] watches the same range, so that a program starts again when a key
-// under its function changes (f.Watch(remote.Trigger(f)), before the configuration is
-// loaded). It says only that something changed, never what: the program loads afresh.
-// It is made again from where it was when the connection is lost, and the program is
-// never stopped for it; if what happened in the gap can't be known, that is a restart
-// too.
+// [WithRestartOnChange] makes the program start again when a key under its function
+// changes: the framework asks the provider for [Provider.RestartTrigger] when it is
+// added with f.Config().Add or f.Config().Set, and starts it before anything is read.
+// RestartTrigger starts and contacts nothing itself; a mistake, such as a path that
+// can't be watched or a cluster that can't be read, stops the program before it reads
+// anything. [Provider.Trigger] is the same watch for a program that starts it by hand
+// (given to f.Watch before the configuration is loaded). It says only that
+// something changed, never what: the program loads afresh. It is made again from where
+// it was when the connection is lost, and the program is never stopped for it; if what
+// happened in the gap can't be known, that is a restart too. Each restart makes two
+// providers, and so two clients: one for the candidate that checks the change, and one
+// for the instance that follows it.
 //
 // The client is made with [Dial], which refuses what would make it unsafe: no TLS
 // (a cluster on this machine may be reached in plain text, if asked), TLS that
@@ -52,7 +71,7 @@
 //
 // For a real cluster, give the endpoints, the files and a login (a login needs TLS):
 //
-//	remote := etcd.New("/services/shop", etcd.WithConfig(etcd.Config{
+//	remote := etcd.New(f, "/services/shop", etcd.WithConfig(etcd.Config{
 //		Endpoints:    []string{"etcd-1.internal:2379", "etcd-2.internal:2379"},
 //		CAFile:       "/run/secrets/etcd/ca.pem",
 //		CertFile:     "/run/secrets/etcd/client.pem",
@@ -60,7 +79,6 @@
 //		Username:     "shop",
 //		PasswordFile: "/run/secrets/etcd/password",
 //	}))
-//	defer remote.Close()
 //
 // Each file must be one that only its owner can change: see [Config].
 //

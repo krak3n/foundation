@@ -60,7 +60,7 @@ func TestABadPrefixOrRootIsAnErrorAndNeverRepeated(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			ch, err := etcd.New(tc.prefix, etcd.WithClient(s.Client(t))).Trigger(tc.root).Watch(ctx)
+			ch, err := etcd.New(t, tc.prefix, etcd.WithClient(s.Client(t))).Trigger(tc.root).Watch(ctx)
 			if err == nil {
 				t.Fatalf("Watch worked: %v", ch)
 			}
@@ -91,7 +91,7 @@ func TestABadPrefixOrRootIsAnErrorAndNeverRepeated(t *testing.T) {
 func TestAProviderWithoutAClientIsAnErrorNotAPanic(t *testing.T) {
 	t.Parallel()
 
-	ch, err := etcd.New("/p", etcd.WithClient(nil)).Trigger(path{"svc"}).Watch(context.Background())
+	ch, err := etcd.New(t, "/p", etcd.WithClient(nil)).Trigger(path{"svc"}).Watch(context.Background())
 	if err == nil || ch != nil {
 		t.Errorf("Watch = %v, %v, want an error", ch, err)
 	}
@@ -103,12 +103,12 @@ func TestThePathIsReadWhenTriggerIsCalled(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	root := path{"svc"}
 
-	trigger := etcd.New("/p", etcd.WithClient(s.Client(t))).Trigger(root)
+	trigger := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Trigger(root)
 
 	// A path that changes later, which it can't, since Path hands out a copy; a
 	// type that changes its answer can, and must not move the watch.
 	moving := &movingPath{words: []string{"svc"}}
-	trigger2 := etcd.New("/p", etcd.WithClient(s.Client(t))).Trigger(moving)
+	trigger2 := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Trigger(moving)
 	moving.words = []string{"other"}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -144,7 +144,7 @@ func TestEveryBadInputIsRefusedQuickly(t *testing.T) {
 	start := time.Now()
 
 	for i := range 200 {
-		_, err := etcd.New("relative"+fmt.Sprint(i), etcd.WithClient(c)).Trigger(path{"svc"}).Watch(context.Background())
+		_, err := etcd.New(t, "relative"+fmt.Sprint(i), etcd.WithClient(c)).Trigger(path{"svc"}).Watch(context.Background())
 		if err == nil {
 			t.Fatal("a relative prefix was accepted")
 		}
