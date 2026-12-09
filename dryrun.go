@@ -115,7 +115,7 @@ func (root *F) live() []string {
 // run the whole tree is walked so that configuration is loaded and checked, and
 // functions that would start something, such as a server, call [F.Skip]:
 //
-//	f.Load(&cfg)
+//	f.Config().Load(&cfg)
 //
 //	if f.DryRun() {
 //		f.Skip("dry run")

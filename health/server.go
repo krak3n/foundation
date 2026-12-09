@@ -76,7 +76,7 @@ func Server(f *foundation.F, opts ...ServerOption) {
 		cfg := defaultServerConfig()
 		cfg.Registry = f.Probes()
 
-		f.Load(&cfg)
+		f.Config().Load(&cfg)
 
 		serverOptions(opts).applyServerConfig(&cfg)
 
