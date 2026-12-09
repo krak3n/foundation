@@ -9,7 +9,7 @@ import (
 )
 
 // Strict mode checks the providers of the program: the ones the root was given.
-// A provider handed straight to f.Load is a narrower, deliberate use, such as a
+// A provider handed straight to f.Config().Load is a narrower, deliberate use, such as a
 // second source for one part of the program, and is neither strict checked nor
 // read by anything else, so a key it holds that nothing asked for is not reported.
 // This pins the limit that Strict and Load document.

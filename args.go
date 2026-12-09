@@ -43,20 +43,13 @@ func (root *F) loadModes(f *F) {
 	}
 }
 
-// flagProviders are the providers that read arguments: the one chosen, which may
-// not be among the providers when [WithConfigProviders] was used without it, and any
-// others that were named.
+// flagProviders are the providers that read arguments: the one made from
+// [WithArgs], which is the only flags provider the program can have.
 func (root *F) flagProviders() []*flags.Provider {
 	var out []*flags.Provider
 
 	if root.flags != nil {
 		out = append(out, root.flags)
-	}
-
-	for _, p := range root.providers {
-		if fp, ok := p.(*flags.Provider); ok && fp != root.flags {
-			out = append(out, fp)
-		}
 	}
 
 	return out

@@ -39,7 +39,7 @@ func unknownKeys(t *testing.T, err error) []string {
 	return keys
 }
 
-// askFor asks for the fields of cfg at path, as f.Load would.
+// askFor asks for the fields of cfg at path, as f.Config().Load would.
 func askFor(t *testing.T, p config.Provider, path []string, cfg any) {
 	t.Helper()
 

@@ -6,9 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"go.krak3n.dev/foundation/config"
-	"go.krak3n.dev/foundation/internal/nilcheck"
 )
 
 // An Option is a configuration option for an [F].
@@ -73,41 +70,6 @@ func joinMistakes(errs ...error) error {
 	return m
 }
 
-// WithConfigProviders sets the [config.Provider]s that [F.Load] applies, in order,
-// with later providers overriding earlier ones. It is the whole stack, chosen by
-// the program: it replaces the layers and their defaults (environment variables,
-// and flags with [WithArgs]), so to keep any of those, include it. Most programs
-// want the layer options instead ([WithDocumentConfig] and the others), which
-// change one part and keep the rest. It is a startup error to use both:
-//
-//	foundation.WithConfigProviders(env.New())            // environment variables only
-//	foundation.WithConfigProviders(json.File("/etc/svc.json"), env.New())
-//
-// Calling it with no providers switches configuration loading off. A nil provider,
-// a nil pointer in an interface too, is a startup error.
-//
-// The providers are the program's own objects, so a program that restarts uses
-// the same ones for every instance, and for the trial run of a restart beside the
-// live one: they are used again and at the same time, and the providers of this
-// module are written for it.
-//
-// The root function can replace them with [Config.Set]. [Config.Add] is refused
-// with this option, which has no layers to add to.
-func WithConfigProviders(providers ...config.Provider) Option {
-	return OptionFunc(func(f *F) {
-		f.providers = slices.Clone(providers)
-		f.providersSet = true
-
-		// A hole in a stack the program chose is a mistake, as in the layer options,
-		// and a typed nil would panic when it was used.
-		for i, p := range providers {
-			if nilcheck.Is(p) {
-				f.optionErrs = append(f.optionErrs, fmt.Errorf("WithConfigProviders: provider %d is nil", i+1))
-			}
-		}
-	})
-}
-
 // WithArgs gives the run its command line arguments, without the program name:
 //
 //	foundation.Run("svc", fn, foundation.WithArgs(os.Args[1:]))
@@ -125,10 +87,9 @@ func WithConfigProviders(providers ...config.Provider) Option {
 //
 // Every argument must be read by something: a flag nothing asked for, a flag
 // before its function's marker, or a stray word fails the run when startup ends,
-// whether or not [WithStrictConfig] is on, and [WithStrictIgnore] never covers
-// one. With [WithConfigProviders] the flags provider is not in the list unless it is
-// named there, in which case that one reads the arguments, so arguments that
-// nothing reads are reported rather than ignored.
+// whether or not [Config.Strict] is on, and its patterns never cover one. The flags
+// stay on top of what [Config.Set] chooses, so an argument is always read by
+// something or reported.
 func WithArgs(args []string) Option {
 	args = slices.Clone(args)
 
@@ -148,58 +109,8 @@ func WithHelpOutput(w io.Writer) Option {
 	})
 }
 
-// WithStrictConfig makes a configuration value that nothing asked for a failure,
-// which catches a misspelt environment variable such as APP_ADRR that would
-// otherwise be silently ignored.
-//
-// When the root function returns, each provider of the program that can check
-// (see [config.Checker]) is asked for the values it holds under the root's name
-// that no [F.Load] asked for. Only the providers of the program are checked: one
-// given straight to [F.Load] is a narrower, deliberate use, and is not. Any are logged as errors, one each, and the run fails.
-// The check is skipped if the run is already failing or shutting down.
-//
-// It treats the end of the root function as the end of startup, so every
-// function must load its configuration before then: before it calls
-// [F.Parallel], as the built in components do. Variables belonging to a function
-// that loads later would be reported as unknown.
-//
-// The root function can turn the same check on with [Config.Strict].
-func WithStrictConfig() Option {
-	return OptionFunc(func(f *F) {
-		f.strictConfig = true
-	})
-}
-
-// WithStrictIgnore lists keys that [WithStrictConfig] should not report as
-// unknown, such as "_comment" keys in a JSON document, or variables that share
-// the root's prefix but belong to another program. Without strict mode it does
-// nothing.
-//
-// A pattern is matched against the whole key as it is reported, "SVC_LEGACY_FLAG"
-// for a variable and "svc.http._comment" for a path in a document, and "*" stands
-// for any run of characters, so "SVC_LEGACY_*" covers every such variable and
-// "*._comment" a comment at any depth. Nothing else is special, and matching is
-// case sensitive: a pattern that doesn't match reports more, never less. An object
-// in a document is reported once, so ignoring it ignores what is inside it.
-//
-// Only a key reported as not recognised can be ignored; a value that is wrong, or
-// a file that can't be read, is reported whatever the patterns say. What was
-// ignored is not hidden: one line at the end of startup says which patterns are
-// in force and how many keys they covered, and each key is logged at debug level.
-//
-// The patterns are part of the program, not of its configuration, so nobody who
-// can change the environment or the file can add to them. A pattern that is
-// empty, or only stars, or has control characters or invalid UTF-8, or is longer
-// than 256 bytes, or more than 64 patterns, stops [Run] before the root function
-// starts. [Config.Strict] takes patterns too.
-func WithStrictIgnore(patterns ...string) Option {
-	return OptionFunc(func(f *F) {
-		f.strictIgnore = slices.Clone(patterns)
-	})
-}
-
 // WithDryRun makes the run a dry run when enabled is true: the tree of functions
-// is walked so that every [F.Load] runs and checks its configuration (providers,
+// is walked so that every [Config.Load] runs and checks its configuration (providers,
 // required fields, Validate, strict mode), but functions that would start
 // something skip themselves (see [F.DryRun] and [F.Skip]). The built in
 // components do. When the root function returns, anything still running is
@@ -230,7 +141,7 @@ func WithDryRunTimeout(d time.Duration) Option {
 	})
 }
 
-// WithLookupEnv sets where [F.Load] reads the variables that ${NAME} references
+// WithLookupEnv sets where [Config.Load] reads the variables that ${NAME} references
 // in fields tagged `config:"expand"` refer to. lookup has the signature of
 // [os.LookupEnv], which is the default, so a nil lookup means the process
 // environment.

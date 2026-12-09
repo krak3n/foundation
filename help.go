@@ -52,7 +52,7 @@ func (f *F) Help(text string) {
 	f.mu.Unlock()
 }
 
-// describeLoad is [F.Load] when help was asked for: the function says what it
+// describeLoad is [Config.Load] when help was asked for: the function says what it
 // has, and nothing is read or checked. The arguments are still parsed, into a
 // throwaway copy, so that a mistake in them is found exactly as in a real run;
 // the other providers are only asked to describe, so help works with a broken or

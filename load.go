@@ -11,85 +11,8 @@ import (
 	"go.krak3n.dev/foundation/config"
 	"go.krak3n.dev/foundation/config/flags"
 	"go.krak3n.dev/foundation/internal/config/decode"
-	"go.krak3n.dev/foundation/internal/nilcheck"
 	"go.krak3n.dev/foundation/internal/safetext"
 )
-
-// Load populates dst, a pointer to a struct, from configuration providers,
-// looking up values by the hierarchical path of f. Fields no provider has a
-// value for are left as they are, so set defaults on dst before calling Load.
-//
-// Providers are applied in order and later ones override earlier ones. With no
-// providers given Load uses the program's: environment variables by default (and
-// flags with [WithArgs]), with what the options of [Run] or [Config.Add] and
-// [Config.Set] chose. Passing providers
-// uses only those, and they are not part of the
-// program's configuration: strict mode does not check them, and one that
-// asks to restart the program is refused. Nil providers are skipped.
-//
-// Fields tagged `config:"expand"`, which must be strings, are templates: any
-// ${NAME} in a value a provider supplied is replaced with the variable NAME, or
-// ${NAME:-default} with its default if it is unset or empty, and $$ is a literal
-// $. A variable that is unset and has no default is a problem. Values are read
-// from the process environment, or the function given to [WithLookupEnv]. Only
-// values supplied by providers are expanded, not defaults set on dst, and a value
-// is never expanded twice: what a variable holds is not scanned again.
-//
-// Fields tagged `config:"required"` must hold a value once the providers have
-// run, whether from a provider or a default set beforehand; zero, an empty
-// string, a nil pointer and an empty slice or map count as not set, so use a
-// pointer for a field that can be explicitly zero. Then, if dst implements
-// [config.Validator] and there have been no problems, its Validate is called.
-//
-// Every provider runs, even after one has failed, so that all the problems are
-// found in one go. If there were any, Load logs each one as an error, with the
-// provider, field and key where the provider says them, and then f fails via
-// [F.Fail].
-func (f *F) Load(dst any, providers ...config.Provider) {
-	if len(providers) == 0 {
-		// Checked when the options were applied: none of these is nil.
-		providers = f.root.sharedProviders(true)
-	} else {
-		// A nil provider, a nil pointer inside the interface too, is skipped. This is
-		// the one place one can get in, so nothing below looks for it.
-		providers = slices.DeleteFunc(slices.Clone(providers), func(p config.Provider) bool { return nilcheck.Is(p) })
-
-		f.refuseUnwatched(providers)
-	}
-
-	if f.root.helping {
-		f.describeLoad(dst, providers)
-
-		return
-	}
-
-	// Which fields are templates, and what they hold before the providers run, so
-	// that afterwards only what a provider supplied is expanded.
-	templates := newTemplates(dst)
-	templates.refuseFileFields(f.Path(), dst, providers)
-
-	var problems []error
-
-	for _, p := range providers {
-		if err := p.Unmarshal(f.Path(), dst); err != nil {
-			problems = flatten(problems, err)
-		}
-	}
-
-	problems = append(problems, templates.expand(f.root.lookupEnv, problems)...)
-
-	problems = append(problems, requiredProblems(f.Path(), dst, providers, problems)...)
-
-	// Rules about the whole struct make no sense while parts of it are missing
-	// or wrong.
-	if v, ok := dst.(config.Validator); ok && len(problems) == 0 {
-		if err := v.Validate(); err != nil {
-			problems = flatten(problems, err)
-		}
-	}
-
-	f.failOnProblems(problems)
-}
 
 // templates are the fields of a struct marked `config:"expand"`, with what they
 // held before the providers ran, and the mistakes in how they are marked.
@@ -337,7 +260,7 @@ func (f *F) checkConfig() {
 	f.failOnProblems(problems)
 }
 
-// withoutIgnored drops the problems that [WithStrictIgnore] covers and says what
+// withoutIgnored drops the problems that the patterns of [Config.Strict] cover and says what
 // it dropped. Only a key reported as not recognised can be covered: a problem
 // with a field, or one that isn't about a key at all, is kept whatever its text.
 func (f *F) withoutIgnored(problems []error) []error {

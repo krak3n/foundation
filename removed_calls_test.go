@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestNothingTeachesTheCallsThatFConfigReplaced(t *testing.T) {
 		"WithEnvironmentConfig", "SetEnvironmentConfig",
 		"WithCommandConfig", "SetCommandConfig",
 		"WithStrictConfig", "WithStrictIgnore",
-		"WithConfigProviders", "f.Load(",
+		"WithConfigProviders",
 	}
 
 	var files []string
@@ -40,10 +41,9 @@ func TestNothingTeachesTheCallsThatFConfigReplaced(t *testing.T) {
 			return nil
 		}
 
-		// CLAUDE.md describes the code, which still has them: it is changed with it.
 		// A changelog is written by the release from the commits, which name what
-		// was removed.
-		if path == "removed_calls_test.go" || path == "SECURITY_AUDIT.md" || path == "CLAUDE.md" || filepath.Base(path) == "CHANGELOG.md" {
+		// was removed. SECURITY_AUDIT.md is private and never committed.
+		if path == "removed_calls_test.go" || path == "SECURITY_AUDIT.md" || filepath.Base(path) == "CHANGELOG.md" {
 			return nil
 		}
 
@@ -63,14 +63,13 @@ func TestNothingTeachesTheCallsThatFConfigReplaced(t *testing.T) {
 	}
 
 	for _, name := range files {
-		if strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") && !strings.HasPrefix(name, "examples/") {
-			// What the library says about itself is changed with the code.
-			continue
-		}
-
 		text, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
+		}
+
+		if oldLoad.Match(text) {
+			t.Errorf("%s still says F.Load: use f.Config().Load", name)
 		}
 
 		for _, old := range removed {
@@ -80,3 +79,7 @@ func TestNothingTeachesTheCallsThatFConfigReplaced(t *testing.T) {
 		}
 	}
 }
+
+// oldLoad is a mention of Load as a method of F, in code or in a comment: a letter
+// or a dot before it means a different name, such as conf.Load.
+var oldLoad = regexp.MustCompile(`(^|[^A-Za-z.])[fF]\.Load\b`)
