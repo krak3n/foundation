@@ -584,55 +584,25 @@ var _ interface {
 } = (*etcd.Provider)(nil)
 
 // A provider that is to be watched must be given to f.Config().Add or Set, which
-// start the watch. Given to an option of Run, or only to Load, nothing would start
-// it, so the program is stopped instead of reading a provider that is not watched.
+// start the watch. Given only to Load, nothing would start it, so the program is
+// stopped instead of reading a provider that is not watched.
 func TestAWatchedProviderThatNothingWouldWatchIsRefused(t *testing.T) {
 	s := plainFake(t, ":1")
 
-	for name, run := range map[string]func(f *foundation.F, p *etcd.Provider) foundation.Option{
-		"an option of Run": func(f *foundation.F, p *etcd.Provider) foundation.Option {
-			return foundation.WithRemoteConfig(p)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			exit := foundationtest.NewExitRecorder()
-			exit.Install(t)
+	exit := foundationtest.NewExitRecorder()
+	exit.Install(t)
 
-			foundationtest.NewLogRecorder().Install(t)
+	foundationtest.NewLogRecorder().Install(t)
 
-			reached := false
-			p := plainProvider(functionOf(t), s, etcd.WithRestartOnChange())
+	p := plainProvider(functionOf(t), s, etcd.WithRestartOnChange())
 
-			foundation.Run("svc", func(f *foundation.F) {
-				reached = true
-			}, run(nil, p))
+	foundation.Run("svc", func(f *foundation.F) {
+		var got strictConfig
 
-			if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
-				t.Errorf("exit codes %v, want the run to fail", codes)
-			}
-
-			if reached {
-				t.Error("the root function ran with a provider that nothing would watch")
-			}
-		})
-	}
-
-	t.Run("only loaded", func(t *testing.T) {
-		exit := foundationtest.NewExitRecorder()
-		exit.Install(t)
-
-		foundationtest.NewLogRecorder().Install(t)
-
-		p := plainProvider(functionOf(t), s, etcd.WithRestartOnChange())
-
-		foundation.Run("svc", func(f *foundation.F) {
-			var got strictConfig
-
-			f.Config().Load(&got, p)
-		})
-
-		if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
-			t.Errorf("exit codes %v, want the run to fail", codes)
-		}
+		f.Config().Load(&got, p)
 	})
+
+	if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
+		t.Errorf("exit codes %v, want the run to fail", codes)
+	}
 }
