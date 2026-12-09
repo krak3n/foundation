@@ -36,7 +36,7 @@ func main() {
 
 	// Two sources of configuration. A real service would use the default
 	// providers, which read the process environment and any file named with
-	// WithDocumentConfig; they are spelled out here so that the example needs no
+	// f.Config().Add; they are spelled out here so that the example needs no
 	// files or variables set.
 	//
 	// The names follow the path of the function loading the config: "shop" then
@@ -64,16 +64,18 @@ func main() {
 	}
 
 	foundation.Run("shop", func(f *foundation.F) {
+		f.Config().Set(file, env.New(env.WithLookup(lookup)))
+
 		f.Run("api", func(f *foundation.F) {
 			cfg := Config{Workers: 1}
 
 			// Load fails this function, and so the whole process, if there is
 			// any problem: nothing after it runs.
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// Log the fields you need, not the whole struct: a struct that grows a
 			// password or a DSN one day would be logged with it.
 			f.Log().Info("configuration loaded", slog.Int("port", int(cfg.Port)), slog.Int("workers", cfg.Workers))
 		})
-	}, foundation.WithConfigProviders(file, env.New(env.WithLookup(lookup))))
+	})
 }

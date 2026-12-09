@@ -118,7 +118,7 @@ func main() {
 	args := os.Args[1:]
 
 	// A real service would use the defaults, which with WithArgs are the environment
-	// and then flags, plus any file named with WithDocumentConfig. The providers are
+	// and then flags, plus any file named with f.Config().Add. The providers are
 	// spelled out here, with some values in the file and the environment, so that
 	// the example needs nothing set up and shows the order: for the API's workers the file says 2,
 	// the environment 4, and a flag has the last word.
@@ -126,6 +126,10 @@ func main() {
 	vars := env.New(env.WithMap(map[string]string{"SHOP_API_WORKERS": "4"}))
 
 	foundation.Run("shop", func(f *foundation.F) {
+		// Naming the flags provider is what puts flags in the list when providers
+		// are chosen. foundation.WithArgs(args) does the same for the defaults.
+		f.Config().Set(file, vars, flags.New(flags.WithArgs(args)))
+
 		f.Help("Shows how configuration is read from the command line.")
 
 		interrupt.Signals(f)
@@ -137,7 +141,7 @@ func main() {
 
 		var root RootConfig
 
-		f.Load(&root)
+		f.Config().Load(&root)
 
 		if root.Verbose {
 			slog.SetLogLoggerLevel(slog.LevelDebug)
@@ -150,7 +154,7 @@ func main() {
 
 			cfg := APIConfig{Workers: 1, Timeout: 30 * time.Second, Addr: ":80"}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// Log the fields you need, not the whole struct, as a struct that grows a
 			// secret one day would be logged with it.
@@ -186,14 +190,10 @@ func main() {
 
 				cfg := QueueConfig{Depth: 10}
 
-				f.Load(&cfg)
+				f.Config().Load(&cfg)
 
 				f.Log().Info("worker queue", slog.Int("depth", cfg.Depth))
 			})
 		})
-	},
-		// Naming the flags provider is what puts flags in the list when providers
-		// are chosen. foundation.WithArgs(args) does the same for the defaults.
-		foundation.WithConfigProviders(file, vars, flags.New(flags.WithArgs(args))),
-	)
+	})
 }

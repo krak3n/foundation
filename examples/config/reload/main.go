@@ -53,6 +53,9 @@ func main() {
 	}
 
 	foundation.Run("shop", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Add(provider)
+
 		interrupt.Signals(f)
 
 		f.Run("api", func(f *foundation.F) {
@@ -60,7 +63,7 @@ func main() {
 
 			// Strict mode is on, so a key in the file that nothing reads, such as a
 			// typo, fails the candidate and the edit is rejected.
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			if f.DryRun() {
 				f.Skip("dry run")
@@ -75,8 +78,5 @@ func main() {
 
 			<-f.Context().Done()
 		})
-	},
-		foundation.WithDocumentConfig(provider),
-		foundation.WithStrictConfig(),
-	)
+	})
 }

@@ -50,7 +50,7 @@ func main() {
 
 			// Loading, required fields and Validate all run in a dry run. The default
 			// providers read the environment, then flags.
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// Everything above only reads and checks. Everything below starts
 			// something, so a dry run stops here.

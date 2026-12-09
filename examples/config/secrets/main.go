@@ -61,10 +61,12 @@ func main() {
 	}
 
 	foundation.Run("shop", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(vars)))
+
 		f.Run("api", func(f *foundation.F) {
 			cfg := Config{}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// Never log a secret: say that it is there, not what it is.
 			f.Log().Info("configuration loaded",
@@ -72,5 +74,5 @@ func main() {
 				slog.Int("password_length", len(cfg.Password)),
 			)
 		})
-	}, foundation.WithConfigProviders(env.New(env.WithMap(vars))))
+	})
 }

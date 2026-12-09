@@ -49,6 +49,9 @@ const file = "config.json"
 
 func main() {
 	foundation.Run("shop", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Add(json.File(file))
+
 		// A watcher is a function like any other, stopped in reverse order, so one
 		// started first is stopped last: the program is watching for as long as it
 		// is running.
@@ -62,7 +65,7 @@ func main() {
 
 			// Strict mode is on, so a key in the file that nothing reads, such as a
 			// typo, fails the candidate and the edit is rejected.
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			if f.DryRun() {
 				f.Skip("dry run")
@@ -77,8 +80,5 @@ func main() {
 
 			<-f.Context().Done()
 		})
-	},
-		foundation.WithDocumentConfig(json.File(file)),
-		foundation.WithStrictConfig(),
-	)
+	})
 }

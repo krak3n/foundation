@@ -8,14 +8,14 @@ Two providers exist today, environment variables (`config/env`) and JSON (`confi
 
 ```go
 cfg := ServerConfig{Addr: ":8080"}   // defaults are just the struct's initial values
-f.Load(&cfg)                         // apply the tree's providers
-f.Load(&cfg, p1, p2)                 // or apply only these providers
+f.Config().Load(&cfg)                         // apply the tree's providers
+f.Config().Load(&cfg, p1, p2)                 // or apply only these providers
 ```
 
 - `Load` is a method on `*F`, so it always uses the path of the function it is called on, from anywhere.
 - Providers are applied in order and later ones override earlier ones. Only fields a provider actually finds are set, so defaults and earlier providers' values survive. Nil providers are skipped.
 - Every provider runs, and every problem is reported (see [Errors](#errors)). Any problem fails the current `f` (see `f.Fail`), so a bad config stops the process with exit status 1.
-- The framework's own components (`health.Server`, `transport/http.Server`) call `f.Load(&cfg)` for their settings, then apply any options passed in code. Options therefore win over configuration, which wins over the built-in defaults.
+- The framework's own components (`health.Server`, `transport/http.Server`) call `f.Config().Load(&cfg)` for their settings, then apply any options passed in code. Options therefore win over configuration, which wins over the built-in defaults.
 
 ### Layers
 
@@ -30,20 +30,24 @@ Configuration comes from four **layers**, in an order the framework fixes (lowes
 
 so what is closest to the process, and most deliberate, wins. Out of the box a service reads the environment, and flags when it gives `WithArgs`; files are opt in, because a program that reads a file should say which, in what format. A provider says which layer it is for by its type (it implements one of the marker interfaces, which add one method to `Provider`), so it can't be put in a layer it doesn't belong to, and no option can place a file above the environment. The order doesn't depend on the order of the options.
 
-Each layer has a pair of options: `With...Config` adds to the layer, after what it already holds (so it wins over the default), and `Set...Config` replaces the layer. For the document layer, which starts empty, they differ only after an earlier option.
+The root function chooses the providers with `f.Config()` (see [Choosing providers in the root function](#choosing-providers-in-the-root-function)): `Add` puts each provider in the layer it declares, after what the layer holds, so it wins over the default, and `Set` replaces the list.
 
 ```go
-// a file, then YAML above it (later providers in a layer win)
-foundation.Run("svc", fn, foundation.WithDocumentConfig(json.File("config.json"), yaml.File("config.yaml")))
+foundation.Run("svc", func(f *foundation.F) {
+	// a file, then YAML above it (later providers in a layer win)
+	f.Config().Add(json.File("config.json"), yaml.File("config.yaml"))
 
-// a file the operator chooses, by a variable the program names
-foundation.Run("svc", fn, foundation.WithDocumentConfig(json.FileFromEnv("SHOP_CONFIG")))
+	// ...
+})
 
-// the environment from a map, for a test
-foundation.Run("svc", fn, foundation.SetEnvironmentConfig(env.New(env.WithMap(vars))))
+// a file the operator chooses, by a variable the program names:
+//	f.Config().Add(json.FileFromEnv("SHOP_CONFIG"))
+
+// the environment from a map, for a test, with nothing else read:
+//	f.Config().Set(env.New(env.WithMap(vars)))
 ```
 
-Options apply in the order they are given, so `Set` after `With` discards what was added and `With` after `Set` adds to what was set. It is a startup error, before anything is read or started, to give none (`WithDocumentConfig()`, which is usually an empty slice that was spread), a nil provider, or two documents that read the same file (however the path is spelt; symbolic links are not followed to find out). To turn the environment layer off, or to run a stack in an order the layers don't give, use `WithConfigProviders`.
+It stops the program, before anything is read, to give `Add` no providers, a nil provider, or two documents that read the same file (however the path is spelt; symbolic links are not followed to find out). To turn the environment layer off, or to run a stack in an order the layers don't give, use `Set`.
 
 **Sharing a setup.** There is no separate "pipeline" type, because the order of the layers is not something a program chooses. A setup that several programs or tests share is just a function that takes the root's `f` and adds the providers, and it gives each run its own, which matters because providers remember which keys they were asked for (strict mode):
 
@@ -80,7 +84,11 @@ A shared function takes the root's `f`, because a provider such as etcd's is mad
 **A directory of files.** `json.Dir(path)` and `yaml.Dir(path)` read every document in a directory, as a `conf.d` directory is read (Consul and Nomad do the same), and `json.DirFromEnv("SHOP_CONFIGS")` lets the operator choose the directory, with the rules of `FileFromEnv` (errors say `$SHOP_CONFIGS` and the file's own name, never the path the variable holds):
 
 ```go
-foundation.Run("shop", fn, foundation.WithDocumentConfig(json.Dir("/etc/shop/conf.d")))
+foundation.Run("shop", func(f *foundation.F) {
+	f.Config().Add(json.Dir("/etc/shop/conf.d"))
+
+	// ...
+})
 ```
 
 - **Which files:** names ending in `.json` (`.yaml` or `.yml` for YAML), matched exactly. Hidden files, backups (`name~`, `#name#`), other extensions, subdirectories and links to them are ignored and never opened, and so are names with control characters or invalid UTF-8. There is no recursion and no glob syntax.
@@ -94,27 +102,6 @@ foundation.Run("shop", fn, foundation.WithDocumentConfig(json.Dir("/etc/shop/con
 Many systems create files as `0664` (a umask of `0002`), which fails the check until the group bit is removed. Where the deployment can't give the file tighter modes, such as a Kubernetes volume with a loose `defaultMode`, a program turns the check off for that provider, in code: `json.File(path, config.WithoutPermissionCheck())`. Nothing in the environment or a document can turn it off.
 
 The remote layer is for a configuration service shared by a fleet (etcd or similar), which is a provider module of its own like YAML (`config/etcd`, with the official client). It sits above the documents, because a fleet's settings override the file a build ships with, and below the environment, because what is set on one process overrides both. Errors name a key below the prefix, never the prefix itself, and a client whose KV or Watcher is wrapped (by a namespace, say) is refused. A field is one key, `<prefix>/<function path words in lower case>/<field name as written>`, so the case of a field name matters there (the other providers don't care), and a function's keys are not kept apart from those of a nested struct with the same name. Values are text, read as they are (no trailing newline is removed: `etcdctl put key < file` adds one). All the keys of a struct are read in one read-only transaction; a cluster that can't be read stops startup, it never falls back to the file. `etcd.New` makes the client itself, with `etcd.Dial` (give it `etcd.WithEndpoints(...)` and `etcd.WithTLS(...)` or `etcd.WithTLSFiles(...)`, or all at once with `etcd.WithConfig`; it closes the client when the root function stops (`Close` is there for a program that wants it sooner; give `New` the root function's `f`, as a short-lived child's would close it early); with no options it is an etcd on this machine in plain text, for development only, and says so once), which refuses what would make it unsafe (no TLS, TLS that doesn't verify, a password without TLS, an endpoint that is more than a host and a port), limits what it receives and sends, and never prints the password; plain text is for a cluster on this machine only (`Plaintext: true`, loopback IP addresses). To restart the program when a key under its function changes, give `etcd.WithRestartOnChange()` and add the provider with `f.Config().Add` or `f.Config().Set`, which start the watch before anything is read (`config.WithRestartOnChange` covers files only; `remote.Trigger(f)` with `f.Watch` is the same watch started by hand). Each restart makes two clients, one for the candidate that checks the change and one for the new instance. It watches the keys under `<prefix>/<function path>/` from the revision it read when it started, so a change made after it starts is never missed; any change, even to a key nothing reads, is a restart (the framework then checks the new configuration in a candidate and keeps the running instance if it is bad). It never reads what changed, and losing etcd does not stop the program: the watch is made again from where it was, with a wait that grows, and one line says it was lost and one that it is back. If the history was compacted while it was away it says `etcd watch fell behind`, which is a restart too. The role must be able to read the range under the root, as for strict mode. `config/etcd/example` is a runnable program that stacks etcd, the environment and flags and restarts when a key changes, and `make etcd-up` starts a throwaway etcd on loopback to try it on (development only: no login, no TLS). The client says nothing by default; `etcd.Dial(cfg, etcd.WithSlogLogger(l))` writes what it logs to a `slog.Logger` (each entry escaped, cut and limited to 16 fields) and `etcd.WithLogger(z)` gives it a zap logger as it is, which can name addresses, keys and server text. gRPC's own log is one logger for the whole process that no option sets: call `grpclog.SetLoggerV2` early in `main`, which also replaces the logger the etcd client installs when `ETCD_CLIENT_DEBUG` is set.
-
-### Explicit providers
-
-`foundation.WithConfigProviders(...)` is the whole stack, chosen by the program, in priority order, with no layers and none of the defaults:
-
-```go
-// environment variables only
-foundation.Run("svc", fn, foundation.WithConfigProviders(env.New()))
-
-// a stack of your own, in your own order
-foundation.Run("svc", fn, foundation.WithConfigProviders(
-	json.File("/etc/svc/config.json"),
-	secretStore,
-	env.New(),
-))
-
-// no configuration loading at all
-foundation.Run("svc", fn, foundation.WithConfigProviders())
-```
-
-Using it together with any layer option is a startup error: the program would be saying two things. Every consumer reads one list (`Load`, help, the strict check, the keys named for a missing required field), made in one place. The providers are held by the root of the tree, so every function sees them, and nothing is global, so tests can use different providers independently. Providers passed directly to `f.Load` bypass the tree's providers for that call.
 
 ### Choosing providers in the root function
 
@@ -134,16 +121,16 @@ foundation.Run("shop", func(f *foundation.F) {
 })
 ```
 
-- `Load` works in any function. It reads the same providers as `f.Load`.
+- `Load` works in any function. It reads the providers of the program, or only the ones you give it.
 - `Add` puts each provider in the layer that it declares, after the providers that the layer holds. The flags of `WithArgs` stay on top.
-- `Set` replaces all the providers with yours, in your order. It keeps the command line. `Set()` reads the command line only.
+- `Set` replaces all the providers with yours, in your order, with no layers and none of the defaults. It keeps the command line. `Set()` reads the command line only, and `Set(env.New())` is the environment and nothing else.
 - `Strict` turns strict mode on. Its arguments are patterns for keys to ignore. You cannot turn strict mode off.
 
 Call `Add`, `Set` and `Strict` on the `f` of the root function, before it returns and before anything loads. A function that loads nothing, such as `interrupt.Signals`, can start first. A server that loads its configuration, such as `health.Server`, cannot.
 
-Each of these mistakes stops the program: a call from a child function, a call after the first load, no provider or a nil one for `Add`, a provider with no layer or two layers (`Add`), a command line provider, the same provider or file twice, a second `Set`, `Set` together with `Add`, and `Add` together with `WithConfigProviders`.
+Each of these mistakes stops the program: a call from a child function, a call after the first load, no provider or a nil one for `Add`, a provider with no layer or two layers (`Add`), a command line provider, the same provider or file twice, a second `Set`, and `Set` together with `Add`.
 
-**Restart on change.** `Add` and `Set` start the watch before they return, for files with `config.WithRestartOnChange()` and for a provider with the method `RestartTrigger(path []string) watch.Trigger`. The method returns nil when there is nothing to watch. It can be called more than once, and it must not contact or start anything: only the `Watch` of the trigger does that. If a watch cannot start, the program stops and the call does not return. Give such a provider to `Add` or `Set`: the program stops if you give it to an option of `Run`, or to `Load` only.
+**Restart on change.** `Add` and `Set` start the watch before they return, for files with `config.WithRestartOnChange()` and for a provider with the method `RestartTrigger(path []string) watch.Trigger`. The method returns nil when there is nothing to watch. It can be called more than once, and it must not contact or start anything: only the `Watch` of the trigger does that. If a watch cannot start, the program stops and the call does not return. Give such a provider to `Add` or `Set`: the program stops if you give it to `Load` only.
 
 Each instance of a restarted program runs the root function again, so it makes these calls again.
 
@@ -215,7 +202,7 @@ type Config struct {
 - Nested structs need a name too, which extends the prefix: a field `TLS` tagged `config:"tls"` (or `env:"TLS"`) with an inner `CertFile` tagged `config:"cert_file"` reads `FOO_HTTP_SERVER_TLS_CERT_FILE`. An embedded struct with neither a tag nor a name loads as if its fields were declared in the parent (`FOO_REGION`, not `FOO_SHARED_REGION`).
 - Names are matched **exactly**, so `APP_addr` is a different variable from `APP_ADDR`, as the operating system sees them on Linux and macOS.
 - By default variables come from the process environment. `env.New(env.WithLookup(fn))` reads them from anywhere else: `fn` is given the exact name and reports `(value, ok)`, the same signature as `os.LookupEnv`, and a nil `fn` means the process environment. `env.WithMap(m)` is the shortcut for tests. See [Testing](#testing).
-- `env:"-"` skips a field. The name may be left out when the field has a `config` name (`env:",file"`). The options after the name are `file` (see [Secrets from files](#secrets-from-files)) and `alias` (see [Names a platform chooses](#names-a-platform-chooses)): anything else (such as `env:"NAME,required"`) is an error, not silently ignored. Required fields and validation belong in `f.Load`, after every provider has run, with the separate `config:"required"` tag.
+- `env:"-"` skips a field. The name may be left out when the field has a `config` name (`env:",file"`). The options after the name are `file` (see [Secrets from files](#secrets-from-files)) and `alias` (see [Names a platform chooses](#names-a-platform-chooses)): anything else (such as `env:"NAME,required"`) is an error, not silently ignored. Required fields and validation belong in `f.Config().Load`, after every provider has run, with the separate `config:"required"` tag.
 - Two fields can't read the same variable. That is an error on the later one, naming the other, and one of them has to be renamed. It matters most with files, where `env:"CERT,file"` also reads `..._CERT_FILE`, which a field tagged `CERT_FILE` would read too.
 - **An empty variable counts as not set**, so `FOO=` can't wipe out a default or fail to parse. The exception is a plain string, where empty is a real value and blanks the default.
 - Durations use `time.ParseDuration` syntax (`"15s"`), so a bare number is an error.
@@ -293,16 +280,18 @@ The cost is that a file shared with a tool that uses anchors is refused. Looseni
 A file or directory provider can ask for the program to restart when what it reads changes, with an option that every one takes:
 
 ```go
-foundation.Run("shop", fn,
-    foundation.WithDocumentConfig(json.File("config.json", config.WithRestartOnChange())),
-)
+foundation.Run("shop", func(f *foundation.F) {
+    f.Config().Add(json.File("config.json", config.WithRestartOnChange()))
+
+    // ...
+})
 ```
 
-The option is the program's choice, in code, for the provider it is given to: nothing in the environment or a file can turn it on, and a provider without it is never watched. The framework starts one watcher for every provider that asked, before the root function runs, so nothing is loaded that is not also watched. A change is a restart, which only goes ahead if the new configuration loads (the candidate dry run, see `RestartPolicy`): a bad edit is rejected with an error and the running program is left alone. A directory is watched for the files its provider reads (`json.Dir` the `.json` files, `yaml.Dir` `.yaml` and `.yml`), so editor swap files, backups and hidden files are not changes. A path that came from the environment (`FileFromEnv`, `DirFromEnv`) is named `$NAME` in logs, never by value. A provider given only to `f.Load` is not part of the program's configuration, so asking to restart on it is an error, not a silent no-op. A provider written elsewhere takes part by implementing `config.Restartable`. See `examples/config/reload`.
+The option is the program's choice, in code, for the provider it is given to: nothing in the environment or a file can turn it on, and a provider without it is never watched. `f.Config().Add` and `Set` start one watcher for every provider that asked, before they return, so nothing is loaded that is not also watched. A change is a restart, which only goes ahead if the new configuration loads (the candidate dry run, see `RestartPolicy`): a bad edit is rejected with an error and the running program is left alone. A directory is watched for the files its provider reads (`json.Dir` the `.json` files, `yaml.Dir` `.yaml` and `.yml`), so editor swap files, backups and hidden files are not changes. A path that came from the environment (`FileFromEnv`, `DirFromEnv`) is named `$NAME` in logs, never by value. A provider given only to `f.Load` is not part of the program's configuration, so asking to restart on it is an error, not a silent no-op. A provider written elsewhere takes part by implementing `config.Restartable`. See `examples/config/reload`.
 
 ## Errors
 
-Providers report **every** problem they find, not just the first, so a service with several mistakes in its configuration says so in one go instead of once per restart. `f.Load` also runs every provider before failing, so a malformed file and a bad environment variable are both reported by the same run.
+Providers report **every** problem they find, not just the first, so a service with several mistakes in its configuration says so in one go instead of once per restart. `Load` also runs every provider before failing, so a malformed file and a bad environment variable are both reported by the same run.
 
 A problem with a field is a `*config.FieldError`:
 
@@ -315,7 +304,7 @@ A problem with a field is a `*config.FieldError`:
 
 Providers return them joined with `errors.Join`, so use `errors.As` to find one. Mistakes in the struct itself (an unsupported type, a bad tag option) come first, then problems with values, each in the order the fields are declared. Fields that are fine are still set, so the destination is partly populated when there are errors. Anything that isn't about one field, such as a file that can't be read or a document that isn't valid JSON, is a plain error.
 
-`f.Load` logs each problem as its own error, then fails once with a summary:
+`Load` logs each problem as its own error, then fails once with a summary:
 
 ```
 ERROR invalid configuration fn=svc provider=env field=Port key=SVC_PORT err="not a valid integer: value out of range"
@@ -354,7 +343,7 @@ ERROR invalid configuration fn=shop/api field=Addr key="shop.api.addr, SHOP_API_
 - Zero is "not set": `0`, `false`, an empty string, a nil pointer, an empty slice or map. So a plain `int` can't be explicitly zero. Use a pointer, where nil is the only unset state. The check looks at the struct afterwards rather than asking providers, which keeps the `Provider` interface unchanged.
 - Nested structs and embedded structs are walked into. `required` on a struct is an error, as is any option other than `required`; mark its fields instead.
 - A field a provider has already reported (a value that didn't parse) isn't also reported as missing.
-- It is checked even when `Load` has no providers (`WithConfigProviders()`), so then a default is the only way to satisfy it.
+- It is checked even when `Load` has no providers (`Set()`), so then a default is the only way to satisfy it.
 - The `key` names where each provider that can say would look (see below), in provider order, so the message says which variable to set. Providers that can't describe themselves are left out, and with none there is no `key`.
 
 **`Validate() error`** on the struct (the `config.Validator` interface) holds the rules between fields.
@@ -487,17 +476,21 @@ See `examples/config/names`.
 
 ## Testing
 
-Code that calls `f.Load` can be tested without touching the real environment, so tests don't have to use `t.Setenv` and can run in parallel. Give each test its own source:
+Code that calls `Load` can be tested without touching the real environment, so tests don't have to use `t.Setenv` and can run in parallel. Give each test its own source:
 
 ```go
 vars := map[string]string{"SVC_HTTP_SERVER_ADDR": "127.0.0.1:0"}
 
-foundation.Run("svc", fn, foundation.SetEnvironmentConfig(env.New(env.WithMap(vars))))
+foundation.Run("svc", func(f *foundation.F) {
+	f.Config().Set(env.New(env.WithMap(vars)))
+
+	// ...
+})
 ```
 
 `WithMap` makes the map the whole environment: it answers lookups and is what [strict mode](#strict-mode) lists. For anything else, `WithLookup(fn)` replaces the lookup (`fn` has the shape of `os.LookupEnv`) and `WithEnviron(fn)` replaces the listing (`fn` returns `KEY=VALUE` entries, as `os.Environ` does), which is how you read variables from a prefix wrapper, a secrets store or a `.env` file.
 
-`SetEnvironmentConfig` and `WithConfigProviders` are per run and nothing is global, so concurrent tests with different providers can't interfere. The JSON provider needs no equivalent: `json.Raw(data)` already takes the data directly.
+`Set` and `Add` are per run and nothing is global, so concurrent tests with different providers can't interfere. The JSON provider needs no equivalent: `json.Raw(data)` already takes the data directly.
 
 ## Command line flags
 
@@ -512,13 +505,13 @@ type Config struct {
 foundation.Run("svc", fn, foundation.WithArgs(os.Args[1:]))
 ```
 
-With `WithArgs` the default providers are the environment, then flags, so flags win (a file named with `WithDocumentConfig` is below both). `--addr=:80`, `--addr :80`, `-p 8080` and `-p=8080` work; a bool is bare (`--verbose`) or `--verbose=false`. There are no clusters, attached values, abbreviations, `--` or case folding, and a value that starts with `-` needs the equals sign. Flags are never read from `os.Args` by the framework.
+With `WithArgs` the default providers are the environment, then flags, so flags win (a file added with `f.Config().Add` is below both). `--addr=:80`, `--addr :80`, `-p 8080` and `-p=8080` work; a bool is bare (`--verbose`) or `--verbose=false`. There are no clusters, attached values, abbreviations, `--` or case folding, and a value that starts with `-` needs the equals sign. Flags are never read from `os.Args` by the framework.
 
 A function's flags come after its marker, its name as a flag: `--http --server --addr 127.0.0.1:8080` is the function `http.server` (split into words as for variables, lower case, underscores as hyphens), and the flags of the root function come first, with no marker. A flag belongs to the nearest marker before it, a scope ends at the first flag it doesn't have, and the same name under different parents (`--a --c`, `--b --c`) is different functions. When a marker could mean two functions it is an error. A tagged nested struct hyphenates (`flag:"db"` and `flag:"host"` give `--db-host`).
 
 The root function has a flag of its own, `--dry-run` (the same as `WithDryRun`), which comes first, and a program can't claim that word in the root scope. `--help` and `-h` can be given anywhere and no function can claim them (see Help below).
 
-Every argument must be read by something. When startup ends the framework fails the run for each one nothing read (a misspelt flag, a flag before its marker, a stray word), with or without strict mode, and `WithStrictIgnore` never covers them. Reports name the flag as written, never a value. A field that reads a secret from a file (`env:"PASSWORD,file"`) can't be a flag, because arguments are visible to every user of the machine. With `WithConfigProviders`, flags are not in the list unless `flags.New(flags.WithArgs(args))` is named there. `examples/config/flags` shows every feature and each kind of mistake, with the real HTTP server from `transport/http`, whose settings are all flags (`--http --server --help` lists them).
+Every argument must be read by something. When startup ends the framework fails the run for each one nothing read (a misspelt flag, a flag before its marker, a stray word), with or without strict mode, and the patterns of `Strict` never cover them. Reports name the flag as written, never a value. A field that reads a secret from a file (`env:"PASSWORD,file"`) can't be a flag, because arguments are visible to every user of the machine. The flags are always the ones `WithArgs` makes, on top of everything, whatever `Set` and `Add` say. `examples/config/flags` shows every feature and each kind of mistake, with the real HTTP server from `transport/http`, whose settings are all flags (`--http --server --help` lists them).
 
 ### Help
 
@@ -532,7 +525,7 @@ type Config struct {
 }
 
 f.Help("Runs the API.\nRequests are handled by a pool of workers.")
-f.Load(&cfg)
+f.Config().Load(&cfg)
 ```
 
 ```
@@ -549,10 +542,14 @@ The shop service.
 
 ## Strict mode
 
-A misspelt variable such as `APP_ADRR=:9`, or a misspelt key in `config.json`, is by default silently ignored: the service starts and runs on the default. With `foundation.WithStrictConfig()` it is a failure:
+A misspelt variable such as `APP_ADRR=:9`, or a misspelt key in `config.json`, is by default silently ignored: the service starts and runs on the default. With `f.Config().Strict()` it is a failure:
 
 ```go
-foundation.Run("shop", fn, foundation.WithStrictConfig())
+foundation.Run("shop", func(f *foundation.F) {
+	f.Config().Strict()
+
+	// ...
+})
 ```
 ```
 ERROR invalid configuration fn=shop provider=json key=shop.api.timeuot err="not recognised"
@@ -562,15 +559,15 @@ ERROR shutting down due to failure fn=shop err="invalid configuration" count=2
 
 `examples/config/strict` is a runnable service with a typo in each, which shows the service loading on the defaults and strict mode then catching both.
 
-Every provider that can check (it implements `config.Checker`) records the keys that `f.Load` asked for, whether or not a value was set. When the root function returns, anything under the root's prefix (`SHOP_`) that nothing asked for is reported, one error each, and the run fails with exit status 1. They are `*config.FieldError`s wrapping `config.ErrUnknown`, with no `Field`.
+Every provider that can check (it implements `config.Checker`) records the keys that `Load` asked for, whether or not a value was set. When the root function returns, anything under the root's prefix (`SHOP_`) that nothing asked for is reported, one error each, and the run fails with exit status 1. They are `*config.FieldError`s wrapping `config.ErrUnknown`, with no `Field`.
 
 - **It's tree-wide.** A `Load` only sees its own struct, and `SHOP_HTTP_SERVER_ADDR` belongs to a different function from `SHOP_`, so unknown can only be decided once every function has loaded. The end of the root function is treated as the end of startup, so **load configuration before calling `f.Parallel()`**, as the built in components do. A function that loads later has its variables reported as unknown.
 - **It is opt-in.** Another program might legitimately use a variable that shares your prefix, or a file might hold keys for other programs (those outside your root's object are ignored) or comments such as `"_comment"` (those inside it are reported, as nothing reads them).
-- **Keys that aren't typos** are listed with `foundation.WithStrictIgnore`; see below.
+- **Keys that aren't typos** are given to `Strict` as patterns; see below.
 - A variable belonging to a function that never loads (a disabled feature, say) is reported too.
 - The check is skipped if the run is already failing or shutting down. That includes a `Load` that found a problem with a value: the run stops there, so unknown variables are only reported once those are fixed. Checking anyway would flag every variable that belongs to a function that hasn't loaded yet.
 - **Env:** the provider lists variables from the process environment, or from `WithEnviron` / `WithMap`, and reports every variable under the root's prefix that nothing asked for. With a custom `WithLookup` and no `WithEnviron`, it returns an error saying so rather than checking the wrong place.
-- **etcd:** the provider remembers the keys `f.Load` asked for and, when checking, reads the names of the keys under `<prefix>/<root>/` (never their values, at most 1024: more than that is an error, not a partial report) and reports each one nothing asked for, named relative to the prefix, `shop/api/timeuot`, sorted. Keys match exactly, so a key in the wrong case is reported. A cluster that can't be read when startup ends fails the run, and no ignore pattern covers that. The role the client uses must be allowed to read the whole range under the root's key, not only the exact keys of the fields.
+- **etcd:** the provider remembers the keys `Load` asked for and, when checking, reads the names of the keys under `<prefix>/<root>/` (never their values, at most 1024: more than that is an error, not a partial report) and reports each one nothing asked for, named relative to the prefix, `shop/api/timeuot`, sorted. Keys match exactly, so a key in the wrong case is reported. A cluster that can't be read when startup ends fails the run, and no ignore pattern covers that. The role the client uses must be allowed to read the whole range under the root's key, not only the exact keys of the fields.
 - **JSON:** the provider walks the document under the root's object. A key is known if it is a field, or an object on the way to one (the objects of child functions that loaded). Keys are compared without regard to case and reported by their path in the document, `shop.api.timeuot`; for the `File` provider the message also names the file, `not recognised (in config.json)`. An object nothing asked for is **one** problem, not one per key inside it, which differs from env, where each variable is its own problem. What is inside a field's value is never examined: the entries of a map field are its value, not more configuration. The file is read again when checking, and one that is missing has nothing to report.
 
 ### Ignoring keys
@@ -578,17 +575,18 @@ Every provider that can check (it implements `config.Checker`) records the keys 
 `_comment` keys in a JSON document, or variables that belong to another program but share your prefix (`SHOP_LEGACY_MODE`), are reported like typos. List them in code:
 
 ```go
-foundation.Run("shop", fn,
-	foundation.WithStrictConfig(),
-	foundation.WithStrictIgnore("*._comment", "SHOP_LEGACY_*"),
-)
+foundation.Run("shop", func(f *foundation.F) {
+	f.Config().Strict("*._comment", "SHOP_LEGACY_*")
+
+	// ...
+})
 ```
 
 - **Patterns.** A pattern is compared with the whole key as it is reported: the variable name (`SHOP_LEGACY_MODE`) or the dotted path in the document (`shop.api._comment`). `*` stands for any run of characters, including none and including dots, so `*._comment` is a comment at any depth. Nothing else is special (`?`, `[a-z]`, `\` and `.` are ordinary characters), and matching is case sensitive, so a pattern that is slightly wrong reports more, never less. Write a JSON pattern spelt as the document spells the key.
 - **An object is one key**, so `shop.legacy` ignores everything inside it.
 - **Only "not recognised" can be ignored.** A value that is wrong, a missing required field or a file that can't be read is reported whatever the patterns say.
 - **Nothing is hidden.** At the end of startup one `Info` line, `ignored unknown configuration`, gives the patterns in force and how many keys they covered (also when it is 0), and each key is logged at `Debug` as `ignored unknown key`, with control characters escaped.
-- **The patterns are code.** They can't be set from the environment or the file, so whoever can change those can't widen them. A pattern that is empty, only stars, has control characters or invalid UTF-8, is over 256 bytes, or more than 64 patterns, stops `Run` with exit status 1 before the root function starts, with or without strict mode. A pattern that would match every key is the one mistake that silently turns the check off, which is why it is refused; a prefix such as `SHOP_*` is allowed and does the same for everything under the root, so keep patterns as narrow as the thing you mean.
+- **The patterns are code.** They can't be set from the environment or the file, so whoever can change those can't widen them. A pattern that is empty, only stars, has control characters or invalid UTF-8, is over 256 bytes, or more than 64 patterns, stops the program with exit status 1 when `Strict` is called, before anything is read. A pattern that would match every key is the one mistake that silently turns the check off, which is why it is refused; a prefix such as `SHOP_*` is allowed and does the same for everything under the root, so keep patterns as narrow as the thing you mean.
 - Matching is linear in the length of the key and bounded by the pattern limits, so a hostile key can't make it slow.
 
 ## How the path maps
@@ -628,4 +626,4 @@ Providers for new formats should call `config.Keys` rather than re-implement the
 
 ## Not built yet
 
-- **A TOML provider.** The pipeline was designed for it: implement `Provider`, call `config.Fields` for the names, and put it in the document layer (`WithDocumentConfig`). Because it would pull in a third party dependency it should be a separate module, as the YAML one is, so the core stays dependency free. When it arrives, the walker that the JSON and YAML providers each carry (collisions, ambiguous keys, strict-mode keys) is worth sharing.
+- **A TOML provider.** The pipeline was designed for it: implement `Provider`, call `config.Fields` for the names, and put it in the document layer (`f.Config().Add`). Because it would pull in a third party dependency it should be a separate module, as the YAML one is, so the core stays dependency free. When it arrives, the walker that the JSON and YAML providers each carry (collisions, ambiguous keys, strict-mode keys) is worth sharing.

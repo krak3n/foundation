@@ -293,7 +293,7 @@ func structOf(dst any) (reflect.Value, error) {
 // wrapping [config.ErrUnknown] for each, sorted by name and joined with
 // [errors.Join]. It is a typo detector: SVC_ADRR is not read by anything that
 // reads SVC_ADDR. Call it once every function has loaded its configuration, as
-// [go.krak3n.dev/foundation.WithStrictConfig] does, as a variable that
+// [go.krak3n.dev/foundation.Config.Strict] does, as a variable that
 // belongs to a function that hasn't loaded yet looks unknown.
 //
 // It needs a source to list. That is the process environment unless set with

@@ -25,8 +25,9 @@
 // the other layer interfaces). A provider implements the marker of its layer, and
 // one that reads a file also implements [Pathed].
 //
-// Providers are loaded with [go.krak3n.dev/foundation.F.Load] and chosen with
-// [go.krak3n.dev/foundation.WithConfigProviders].
+// Providers are loaded with [go.krak3n.dev/foundation.Config.Load] and chosen by the
+// root function with [go.krak3n.dev/foundation.Config.Add] and
+// [go.krak3n.dev/foundation.Config.Set].
 package config
 
 // Provider provides configuration loading.
@@ -70,7 +71,7 @@ func (fn ProviderFunc) Unmarshal(path []string, dst any) error {
 //
 // It only makes sense after every function has loaded its configuration, so
 // providers record what they were asked for as they go, and
-// [go.krak3n.dev/foundation.WithStrictConfig] calls Check when the root function
+// [go.krak3n.dev/foundation.Config.Strict] makes the framework call Check when the root function
 // returns.
 type Checker interface {
 	Provider
