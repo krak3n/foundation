@@ -1,4 +1,4 @@
-go.krak3n.dev/foundation v0.2.0 h1:0iKfpAhy8DxnT4Ip8YH1fLVeF9AnT+YaLSxyUid46SI=
-go.krak3n.dev/foundation v0.2.0/go.mod h1:dpm5IdqvGa+OP1zRlIyZbpAZJoElnXmQwrdsHwqBiAo=
+go.krak3n.dev/foundation v0.3.0 h1:0M9PIF20SIGtUqt0ipAkmx/pxivP93gXaGO6j3edlxw=
+go.krak3n.dev/foundation v0.3.0/go.mod h1:dpm5IdqvGa+OP1zRlIyZbpAZJoElnXmQwrdsHwqBiAo=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
