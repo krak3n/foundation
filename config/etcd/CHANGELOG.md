@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/krak3n/foundation/compare/config/etcd/v0.2.0...config/etcd/v0.3.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **etcd:** the first argument of New is now the f of the root function. Make the provider in the root function, pass it f, add it with f.Config().Add, drop the deferred Close, and replace a trigger started by hand with WithRestartOnChange.
+
+### Features
+
+* **etcd:** make the provider close itself and restart the program ([f1d8bcb](https://github.com/krak3n/foundation/commit/f1d8bcb5e9fb51969e1d393ef4e564a2f9cc4ea3))
+
+
+### Dependencies
+
+* update foundation to v0.3.0 ([0cba095](https://github.com/krak3n/foundation/commit/0cba095acd8b4264a33fb46c069c6b88248ae9a8))
+
 ## [0.2.0](https://github.com/krak3n/foundation/compare/config/etcd/v0.1.1...config/etcd/v0.2.0) (2026-12-08)
 
 
