@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.4.0](https://github.com/krak3n/foundation/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* these are removed, and a program that used one no longer builds. Use the Config of the root function instead.
+    - F.Load becomes Config.Load, called as f.Config().Load.
+    - WithConfigProviders becomes Config.Set.
+    - WithStrictConfig becomes Config.Strict.
+    - WithStrictIgnore becomes Config.Strict with the patterns. It also turns
+      strict mode on, so a program that named patterns without strict mode must
+      now choose.
+    - WithDocumentConfig, WithRemoteConfig and WithEnvironmentConfig become
+      Config.Add.
+    - SetDocumentConfig, SetRemoteConfig, SetEnvironmentConfig and
+      SetCommandConfig become Config.Set, which keeps the flags of WithArgs on top.
+    - WithCommandConfig is removed. The command line is always the flags of
+      WithArgs.
+
+### Features
+
+* remove the options that choose configuration in Run ([47ca39f](https://github.com/krak3n/foundation/commit/47ca39ff76b471c5f3392c0e80b4f07363f24ab7))
+
 ## [0.3.0](https://github.com/krak3n/foundation/compare/v0.2.0...v0.3.0) (2026-12-08)
 
 
