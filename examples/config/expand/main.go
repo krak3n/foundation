@@ -39,7 +39,7 @@ type Config struct {
 
 func main() {
 	// A real service would use the default providers, which read the environment and any file
-	// named with WithDocumentConfig.
+	// named with f.Config().Add.
 	file := json.Raw([]byte(`{
 		"shop": {
 			"api": {
@@ -64,10 +64,12 @@ func main() {
 	}
 
 	foundation.Run("shop", func(f *foundation.F) {
+		f.Config().Set(file)
+
 		f.Run("api", func(f *foundation.F) {
 			var cfg Config
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// The DSN now holds the password, so don't log it as it is.
 			// url.URL.Redacted hides it.
@@ -79,5 +81,5 @@ func main() {
 
 			f.Log().Info("configuration loaded", slog.String("dsn", dsn.Redacted()), slog.String("addr", cfg.Addr))
 		})
-	}, foundation.WithConfigProviders(file), foundation.WithLookupEnv(lookup))
+	}, foundation.WithLookupEnv(lookup))
 }

@@ -47,7 +47,7 @@ func main() {
 
 			cfg := APIConfig{Workers: 4}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			if f.DryRun() {
 				f.Skip("dry run")
@@ -66,7 +66,7 @@ func main() {
 
 			cfg := ServerConfig{Port: 8080}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			if f.DryRun() {
 				f.Skip("dry run")

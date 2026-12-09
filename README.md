@@ -88,7 +88,7 @@ type Config struct {
 
 var cfg Config
 
-f.Load(&cfg) // SVC_ADDR=127.0.0.1:8080 ./svc
+f.Config().Load(&cfg) // SVC_ADDR=127.0.0.1:8080 ./svc
 ```
 
 - Environment variables come from the path of the function (`SVC_API_ADDR` for `api` in `svc`). Flags need `foundation.WithArgs(os.Args[1:])`. Files are opt in.
@@ -142,8 +142,11 @@ if f.DryRun() {
 A configuration file can restart the program when it changes. Before it stops anything, Foundation runs your program again as a trial: if the new configuration is wrong, the running service is left alone and the reason is logged.
 
 ```go
-foundation.Run("svc", fn,
-	foundation.WithDocumentConfig(json.File("/etc/svc.json", config.WithRestartOnChange())))
+foundation.Run("svc", func(f *foundation.F) {
+	f.Config().Add(json.File("/etc/svc.json", config.WithRestartOnChange()))
+
+	// ...
+})
 ```
 
 `f.Restart("reason")` does the same from your own code. See [reloading](CONFIG.md#reloading-when-a-file-changes) and `examples/restart`.

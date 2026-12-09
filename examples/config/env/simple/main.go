@@ -27,7 +27,7 @@ func main() {
 		f.Run("baz", func(f *foundation.F) {
 			var cfg BazConfig
 
-			f.Load(&cfg, env.New())
+			f.Config().Load(&cfg, env.New())
 
 			f.Log().Debug("baz config:", slog.Any("values", cfg))
 		})

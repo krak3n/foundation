@@ -88,16 +88,18 @@ func main() {
 	}
 
 	foundation.Run("shop", func(f *foundation.F) {
+		f.Config().Set(file, env.New(env.WithMap(vars)))
+
 		f.Run("api", func(f *foundation.F) {
 			cfg := Config{Port: 8080}
 
 			// Load fails this function, and so the whole process, if a required
 			// field is missing or Validate objects.
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// Log the fields you need, not the whole struct: a struct that grows a
 			// password or a DSN one day would be logged with it.
 			f.Log().Info("configuration loaded", slog.String("addr", cfg.Addr), slog.Int("port", cfg.Port))
 		})
-	}, foundation.WithConfigProviders(file, env.New(env.WithMap(vars))))
+	})
 }
