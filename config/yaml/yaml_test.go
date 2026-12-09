@@ -3,6 +3,7 @@ package yaml_test
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -1325,9 +1326,10 @@ type layerConfig struct {
 	C string `config:"c"`
 }
 
-// runLoad loads a layerConfig in a root function called "svc" in a directory with
-// no files of its own, and returns it with the exit codes.
-func runLoad(t *testing.T, opts ...foundation.Option) (layerConfig, []int) {
+// runLoad runs a root function called "svc" that chooses its providers with setup,
+// as a program does, then loads a layerConfig. It returns what was loaded and the
+// exit codes. setup may be nil.
+func runLoad(t *testing.T, setup func(*foundation.Config)) (layerConfig, []int) {
 	t.Helper()
 
 	exit := foundationtest.NewExitRecorder()
@@ -1338,8 +1340,12 @@ func runLoad(t *testing.T, opts ...foundation.Option) (layerConfig, []int) {
 	var got layerConfig
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&got)
-	}, opts...)
+		if setup != nil {
+			setup(f.Config())
+		}
+
+		f.Config().Load(&got)
+	})
 
 	return got, exit.Codes()
 }
@@ -1393,7 +1399,7 @@ func TestYAMLProvidersAreDocuments(t *testing.T) {
 	}
 }
 
-func TestWithDocumentConfigCanPutYAMLAboveJSON(t *testing.T) {
+func TestAddCanPutYAMLAboveJSON(t *testing.T) {
 	dir := inEmptyDir(t)
 
 	writeIn(t, dir, "config.json", `{"svc": {"a": "json", "b": "json", "c": "json"}}`)
@@ -1401,7 +1407,9 @@ func TestWithDocumentConfigCanPutYAMLAboveJSON(t *testing.T) {
 
 	t.Setenv("SVC_B", "env")
 
-	got, exit := runLoad(t, foundation.WithDocumentConfig(json.File("config.json"), yaml.File("config.yaml")))
+	got, exit := runLoad(t, func(c *foundation.Config) {
+		c.Add(json.File("config.json"), yaml.File("config.yaml"))
+	})
 
 	if len(exit) != 0 {
 		t.Fatalf("exit codes %v", exit)
@@ -1413,20 +1421,21 @@ func TestWithDocumentConfigCanPutYAMLAboveJSON(t *testing.T) {
 	}
 }
 
-// No file is read by default, so YAML on its own needs no Set: the layer starts
-// empty, and a config.json in the directory is never loaded.
+// No file is read by default, so YAML on its own needs nothing taken away: the
+// layer starts empty, and a config.json in the directory is never loaded. Set
+// gives the same result for a program that wants only what it names.
 func TestYAMLOnItsOwn(t *testing.T) {
 	dir := inEmptyDir(t)
 
 	writeIn(t, dir, "config.json", `{"svc": {"a": "canary", "c": "canary"}}`)
 	writeIn(t, dir, "config.yaml", "svc:\n  a: yaml\n")
 
-	for name, opt := range map[string]foundation.Option{
-		"with": foundation.WithDocumentConfig(yaml.File("config.yaml")),
-		"set":  foundation.SetDocumentConfig(yaml.File("config.yaml")),
+	for name, setup := range map[string]func(*foundation.Config){
+		"add": func(c *foundation.Config) { c.Add(yaml.File("config.yaml")) },
+		"set": func(c *foundation.Config) { c.Set(yaml.File("config.yaml")) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, exit := runLoad(t, opt)
+			got, exit := runLoad(t, setup)
 
 			if len(exit) != 0 {
 				t.Fatalf("exit codes %v", exit)
@@ -1442,7 +1451,9 @@ func TestYAMLOnItsOwn(t *testing.T) {
 func TestYAMLRawIsADocumentToo(t *testing.T) {
 	inEmptyDir(t)
 
-	got, exit := runLoad(t, foundation.SetDocumentConfig(yaml.Raw([]byte("svc:\n  a: raw\n"))))
+	got, exit := runLoad(t, func(c *foundation.Config) {
+		c.Add(yaml.Raw([]byte("svc:\n  a: raw\n")))
+	})
 
 	if len(exit) != 0 || got.A != "raw" {
 		t.Fatalf("got %+v, exit codes %v", got, exit)
@@ -1460,7 +1471,7 @@ func TestNoVariableChoosesTheYAMLFile(t *testing.T) {
 
 	t.Setenv("CONFIG_FILE", canary)
 
-	got, exit := runLoad(t, foundation.WithDocumentConfig(yaml.File("config.yaml")))
+	got, exit := runLoad(t, func(c *foundation.Config) { c.Add(yaml.File("config.yaml")) })
 
 	if len(exit) != 0 {
 		t.Fatalf("exit codes %v", exit)
@@ -1472,25 +1483,39 @@ func TestNoVariableChoosesTheYAMLFile(t *testing.T) {
 }
 
 // Strict mode asks every document, so a typo in the YAML file is found when it is
-// in the layer, and a key another document reads is not reported.
-func TestStrictConfigChecksTheYAMLLayer(t *testing.T) {
+// in the layer, and a key another document reads is not reported. YAML names an
+// unknown key by its path in the document, with dots, which is what a pattern given
+// to Strict matches.
+func TestStrictChecksTheYAMLLayer(t *testing.T) {
 	dir := inEmptyDir(t)
 
 	writeIn(t, dir, "config.yaml", "svc:\n  a: yaml\n  typo: x\n")
 
-	_, exit := runLoad(t,
-		foundation.SetDocumentConfig(yaml.File("config.yaml")),
-		foundation.WithStrictConfig(),
-	)
+	strict := func(c *foundation.Config) {
+		c.Strict()
+		c.Add(yaml.File("config.yaml"))
+	}
 
-	if !slices.Equal(exit, []int{1}) {
+	if _, exit := runLoad(t, strict); !slices.Equal(exit, []int{1}) {
 		t.Fatalf("exit codes %v, want [1] for the unknown key", exit)
 	}
 
 	writeIn(t, dir, "config.yaml", "svc:\n  a: yaml\n")
 
-	if _, exit := runLoad(t, foundation.SetDocumentConfig(yaml.File("config.yaml")), foundation.WithStrictConfig()); len(exit) != 0 {
+	if _, exit := runLoad(t, strict); len(exit) != 0 {
 		t.Fatalf("exit codes %v, want none", exit)
+	}
+
+	// A pattern that Strict is given covers the typo, as for any provider.
+	writeIn(t, dir, "config.yaml", "svc:\n  a: yaml\n  typo: x\n")
+
+	ignoring := func(c *foundation.Config) {
+		c.Strict("svc.typo")
+		c.Add(yaml.File("config.yaml"))
+	}
+
+	if _, exit := runLoad(t, ignoring); len(exit) != 0 {
+		t.Fatalf("exit codes %v, want none with the key ignored", exit)
 	}
 }
 
@@ -1500,9 +1525,127 @@ func TestTheSameYAMLFileTwiceIsRefused(t *testing.T) {
 
 	writeIn(t, dir, "config.yaml", "svc:\n  a: yaml\n")
 
-	_, exit := runLoad(t, foundation.WithDocumentConfig(yaml.File("config.yaml"), yaml.File("./config.yaml")))
+	_, exit := runLoad(t, func(c *foundation.Config) {
+		c.Add(yaml.File("config.yaml"), yaml.File("./config.yaml"))
+	})
 
 	if !slices.Equal(exit, []int{1}) {
 		t.Fatalf("exit codes %v, want [1]", exit)
 	}
+}
+
+// A provider that is nil, or a nil pointer inside the interface, is refused and
+// stops the program: nothing is read as if it had been added.
+func TestANilYAMLProviderIsRefused(t *testing.T) {
+	dir := inEmptyDir(t)
+
+	writeIn(t, dir, "config.yaml", "svc:\n  a: yaml\n")
+
+	for name, p := range map[string]config.Provider{
+		"nil":       nil,
+		"typed nil": (*yaml.FileProvider)(nil),
+		"raw":       (*yaml.RawProvider)(nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, exit := runLoad(t, func(c *foundation.Config) {
+				c.Add(yaml.File("config.yaml"), p)
+			})
+
+			if !slices.Equal(exit, []int{1}) {
+				t.Fatalf("exit codes %v, want [1]", exit)
+			}
+
+			if got != (layerConfig{}) {
+				t.Fatalf("something was read: %+v", got)
+			}
+		})
+	}
+}
+
+// A file that asks to restart on a change is watched when it is added, and the
+// program carries on. The same file only given to Load is refused, because
+// nothing would watch it.
+func TestAYAMLFileThatAsksToRestartIsWatchedWhenAdded(t *testing.T) {
+	dir := inEmptyDir(t)
+
+	path := writeIn(t, dir, "config.yaml", "svc:\n  a: yaml\n")
+
+	messages := func(logs *foundationtest.LogRecorder) []string {
+		var out []string
+
+		for _, e := range logs.Entries() {
+			out = append(out, e.Record.Message)
+		}
+
+		return out
+	}
+
+	t.Run("added", func(t *testing.T) {
+		exit := foundationtest.NewExitRecorder()
+		exit.Install(t)
+
+		logs := foundationtest.NewLogRecorder()
+		logs.Install(t)
+
+		var got layerConfig
+
+		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Add(yaml.File(path, config.WithRestartOnChange()))
+			f.Config().Load(&got)
+			f.Shutdown("done")
+		})
+
+		if len(exit.Codes()) != 0 || got.A != "yaml" {
+			t.Fatalf("got %+v, exit codes %v", got, exit.Codes())
+		}
+
+		// Added is watched: the framework says so. A path the program gave in code
+		// may be named there, so only the refusal below is checked for leaks.
+		if !slices.Contains(messages(logs), "watching configuration") {
+			t.Errorf("the file was not watched: %v", messages(logs))
+		}
+	})
+
+	t.Run("only loaded", func(t *testing.T) {
+		exit := foundationtest.NewExitRecorder()
+		exit.Install(t)
+
+		logs := foundationtest.NewLogRecorder()
+		logs.Install(t)
+
+		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Load(&layerConfig{}, yaml.File(path, config.WithRestartOnChange()))
+		})
+
+		if !slices.Equal(exit.Codes(), []int{1}) {
+			t.Fatalf("exit codes %v, want [1]: nothing would watch the file", exit.Codes())
+		}
+
+		// The refusal was logged, so the scan below has something to look at.
+		refused := false
+
+		for _, e := range logs.Entries() {
+			text := []string{e.Record.Message}
+
+			e.Record.Attrs(func(a slog.Attr) bool {
+				text = append(text, a.Value.String())
+
+				return true
+			})
+
+			for _, s := range text {
+				if strings.Contains(s, "asked to restart") {
+					refused = true
+				}
+
+				if strings.Contains(s, path) {
+					t.Errorf("the log names the path: %q", s)
+				}
+			}
+		}
+
+		if !refused {
+			t.Errorf("no log line says the file asked to restart: %v", messages(logs))
+		}
+	})
 }

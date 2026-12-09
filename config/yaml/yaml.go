@@ -307,7 +307,7 @@ func (p *RawProvider) Describe(path []string, dst any) ([]config.FieldKey, error
 // asked for is reported once, not once for every key inside it.
 //
 // Call it once every function has loaded its configuration, as
-// [go.krak3n.dev/foundation.WithStrictConfig] does: keys that belong to a
+// [go.krak3n.dev/foundation.Config.Strict] does: keys that belong to a
 // function that hasn't loaded yet look unknown.
 func (p *RawProvider) Check(root []string) error {
 	doc, err := parse(p.data)

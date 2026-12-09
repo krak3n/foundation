@@ -430,3 +430,46 @@ func TestTheExamplesInTheReadmeTeachSafeHabits(t *testing.T) {
 		}
 	}
 }
+
+// The README, the examples and the documentation teach the program's own calls on
+// f.Config(): the providers are added in the root function, so a reader copying
+// them never meets an option of Run that has been removed.
+func TestTheModuleTeachesFConfig(t *testing.T) {
+	removed := []string{
+		"WithDocumentConfig", "SetDocumentConfig",
+		"WithRemoteConfig", "SetRemoteConfig",
+		"WithEnvironmentConfig", "SetEnvironmentConfig",
+		"WithCommandConfig", "SetCommandConfig",
+		"WithStrictConfig", "WithStrictIgnore",
+		"WithConfigProviders", "f.Load(",
+	}
+
+	files := []string{"README.md"}
+
+	for _, pattern := range []string{"*.go", "example/*.go", "example/*/*.go"} {
+		found, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, name := range found {
+			if !strings.HasSuffix(name, "_test.go") {
+				files = append(files, name)
+			}
+		}
+	}
+
+	for _, name := range files {
+		text := read(t, name)
+
+		for _, old := range removed {
+			if strings.Contains(text, old) {
+				t.Errorf("%s still uses %s: say it with f.Config()", name, old)
+			}
+		}
+	}
+
+	if !strings.Contains(read(t, "README.md"), "f.Config().Add(") {
+		t.Error("the README does not show f.Config().Add")
+	}
+}
