@@ -12,7 +12,7 @@ import (
 // A provider handed straight to f.Load is a narrower, deliberate use, such as a
 // second source for one part of the program, and is neither strict checked nor
 // read by anything else, so a key it holds that nothing asked for is not reported.
-// This pins the limit that WithStrictConfig and Load document.
+// This pins the limit that Strict and Load document.
 
 func TestStrictConfigChecksTheRootsProvidersButNotOnesGivenToLoad(t *testing.T) {
 	typo := map[string]string{"SVC_NAME": "x", "SVC_ADRR": ":9"}
@@ -43,16 +43,19 @@ func TestStrictConfigChecksTheRootsProvidersButNotOnesGivenToLoad(t *testing.T) 
 			var loaded string
 
 			foundation.Run("svc", func(f *foundation.F) {
+				f.Config().Strict()
+				f.Config().Set(env.New(env.WithMap(tt.root)))
+
 				var cfg strictConfig
 
 				if tt.direct != nil {
-					f.Load(&cfg, env.New(env.WithMap(tt.direct)))
+					f.Config().Load(&cfg, env.New(env.WithMap(tt.direct)))
 				} else {
-					f.Load(&cfg)
+					f.Config().Load(&cfg)
 				}
 
 				loaded = cfg.Name
-			}, foundation.WithConfigProviders(env.New(env.WithMap(tt.root))), foundation.WithStrictConfig())
+			})
 
 			if loaded != "x" && tt.direct != nil {
 				t.Errorf("the provider given to Load was not read: Name = %q", loaded)

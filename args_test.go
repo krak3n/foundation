@@ -31,7 +31,7 @@ type argsRun struct {
 
 // runArgs runs a service named svc, in an empty directory so no config.json is
 // found, with the arguments given to WithArgs.
-func runArgs(t *testing.T, args []string, fn foundation.Func, opts ...foundation.Option) argsRun {
+func runArgs(t *testing.T, args []string, fn foundation.Func, opts ...any) argsRun {
 	t.Helper()
 
 	inTempDir(t)
@@ -43,13 +43,13 @@ func runArgs(t *testing.T, args []string, fn foundation.Func, opts ...foundation
 
 	var res argsRun
 
-	foundation.Run("svc", func(f *foundation.F) {
+	runWith("svc", func(f *foundation.F) {
 		res.ran = true
 
 		if fn != nil {
 			fn(f)
 		}
-	}, append([]foundation.Option{foundation.WithArgs(args)}, opts...)...)
+	}, append([]any{foundation.WithArgs(args)}, opts...)...)
 
 	res.exit = exit.Codes()
 	res.rec = rec
@@ -92,7 +92,7 @@ func TestWithArgsReadsFlagsInTheDefaultProviders(t *testing.T) {
 	var cfg argsConfig
 
 	res := runArgs(t, []string{"--addr=:9", "-p", "81", "--verbose"}, func(f *foundation.F) {
-		f.Load(&cfg)
+		f.Config().Load(&cfg)
 	})
 
 	if len(res.exit) != 0 {
@@ -110,10 +110,10 @@ func TestAChildFunctionReadsItsOwnFlags(t *testing.T) {
 	var api, worker argsWorker
 
 	res := runArgs(t, []string{"--addr=:1", "--api", "--workers=3", "--worker", "--workers=5"}, func(f *foundation.F) {
-		f.Load(&root)
+		f.Config().Load(&root)
 
-		f.Run("api", func(f *foundation.F) { f.Load(&api) })
-		f.Run("worker", func(f *foundation.F) { f.Load(&worker) })
+		f.Run("api", func(f *foundation.F) { f.Config().Load(&api) })
+		f.Run("worker", func(f *foundation.F) { f.Config().Load(&worker) })
 	})
 
 	if len(res.exit) != 0 {
@@ -131,7 +131,7 @@ func TestADottedFunctionNameIsSeveralMarkers(t *testing.T) {
 	var got argsWorker
 
 	res := runArgs(t, []string{"--http", "--server", "--workers=7"}, func(f *foundation.F) {
-		f.Run("http.server", func(f *foundation.F) { f.Load(&got) })
+		f.Run("http.server", func(f *foundation.F) { f.Config().Load(&got) })
 	})
 
 	if len(res.exit) != 0 || got.Workers != 7 {
@@ -156,8 +156,10 @@ func TestFlagsOverrideTheEnvironmentWhichOverridesTheFile(t *testing.T) {
 	cfg := argsConfig{Addr: "default", Port: 0}
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&cfg)
-	}, foundation.WithArgs([]string{"--verbose"}), foundation.WithDocumentConfig(json.File("config.json")))
+		f.Config().Add(json.File("config.json"))
+
+		f.Config().Load(&cfg)
+	}, foundation.WithArgs([]string{"--verbose"}))
 
 	if len(exit.Codes()) != 0 {
 		t.Fatalf("exit %v: %v", exit.Codes(), argsProblems(rec))
@@ -170,8 +172,10 @@ func TestFlagsOverrideTheEnvironmentWhichOverridesTheFile(t *testing.T) {
 	cfg = argsConfig{}
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&cfg)
-	}, foundation.WithArgs([]string{"--addr=flag", "--port=2"}), foundation.WithDocumentConfig(json.File("config.json")))
+		f.Config().Add(json.File("config.json"))
+
+		f.Config().Load(&cfg)
+	}, foundation.WithArgs([]string{"--addr=flag", "--port=2"}))
 
 	if cfg.Addr != "flag" || cfg.Port != 2 {
 		t.Fatalf("got %+v, want the flags to win over the environment and the file", cfg)
@@ -193,7 +197,7 @@ func TestOsArgsAreNeverReadWithoutWithArgs(t *testing.T) {
 
 	var cfg argsConfig
 
-	foundation.Run("svc", func(f *foundation.F) { f.Load(&cfg) })
+	foundation.Run("svc", func(f *foundation.F) { f.Config().Load(&cfg) })
 
 	if len(exit.Codes()) != 0 || cfg.Addr != "" {
 		t.Fatalf("exit %v, got %+v", exit.Codes(), cfg)
@@ -213,7 +217,7 @@ func TestWithArgsNilDoesNotFallBackToOsArgs(t *testing.T) {
 	exit := installExit(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&argsConfig{})
+		f.Config().Load(&argsConfig{})
 	}, foundation.WithArgs(nil))
 
 	if len(exit.Codes()) != 0 {
@@ -234,7 +238,7 @@ func TestTheArgumentsAreCopiedByWithArgs(t *testing.T) {
 
 	var cfg argsConfig
 
-	foundation.Run("svc", func(f *foundation.F) { f.Load(&cfg) }, opt)
+	foundation.Run("svc", func(f *foundation.F) { f.Config().Load(&cfg) }, opt)
 
 	if cfg.Addr != "first" {
 		t.Fatalf("Addr = %q", cfg.Addr)
@@ -245,7 +249,7 @@ func TestTheArgumentsAreCopiedByWithArgs(t *testing.T) {
 // a flag is typed by a person, and a typo must not be silently ignored.
 func TestAnUnknownFlagFailsTheRun(t *testing.T) {
 	res := runArgs(t, []string{"--adrr=:9"}, func(f *foundation.F) {
-		f.Load(&argsConfig{})
+		f.Config().Load(&argsConfig{})
 	})
 
 	if !slices.Equal(res.exit, []int{1}) {
@@ -266,7 +270,7 @@ func TestAnUnknownFlagFailsTheRun(t *testing.T) {
 
 func TestAStrayArgumentFailsTheRunWithoutRepeatingIt(t *testing.T) {
 	res := runArgs(t, []string{"serve", "--addr=:9"}, func(f *foundation.F) {
-		f.Load(&argsConfig{})
+		f.Config().Load(&argsConfig{})
 	})
 
 	if !slices.Equal(res.exit, []int{1}) {
@@ -289,7 +293,7 @@ func TestNoLogLineContainsAFlagsValue(t *testing.T) {
 	const secret = "hunter2-LEAK-9f3a"
 
 	res := runArgs(t, []string{"--passwrod=" + secret, "--port=" + secret, "--oops", secret, "-q=" + secret}, func(f *foundation.F) {
-		f.Load(&argsConfig{})
+		f.Config().Load(&argsConfig{})
 	})
 
 	if !slices.Equal(res.exit, []int{1}) {
@@ -308,7 +312,7 @@ func TestNoLogLineContainsAFlagsValue(t *testing.T) {
 // Text from the command line can't forge log lines or repaint a terminal.
 func TestFlagProblemsAreEscapedInTheLog(t *testing.T) {
 	res := runArgs(t, []string{"--bad\x1b[31m\nlevel=ERROR forged"}, func(f *foundation.F) {
-		f.Load(&argsConfig{})
+		f.Config().Load(&argsConfig{})
 	})
 
 	if !slices.Equal(res.exit, []int{1}) {
@@ -331,8 +335,8 @@ func TestFlagProblemsAreEscapedInTheLog(t *testing.T) {
 // in the environment and files, so an unknown flag stays an error.
 func TestStrictIgnoreDoesNotHideAnUnknownFlag(t *testing.T) {
 	res := runArgs(t, []string{"--nope"}, func(f *foundation.F) {
-		f.Load(&argsConfig{})
-	}, foundation.WithStrictConfig(), foundation.WithStrictIgnore("--nope", "--*x", "nope"))
+		f.Config().Load(&argsConfig{})
+	}, withStrict(), withStrictIgnore("--nope", "--*x", "nope"))
 
 	if !slices.Equal(res.exit, []int{1}) {
 		t.Fatalf("exit codes %v, want [1]", res.exit)
@@ -343,38 +347,8 @@ func TestStrictModeAndFlagsWorkTogether(t *testing.T) {
 	var cfg argsConfig
 
 	res := runArgs(t, []string{"--addr=:9"}, func(f *foundation.F) {
-		f.Load(&cfg)
-	}, foundation.WithStrictConfig())
-
-	if len(res.exit) != 0 || cfg.Addr != ":9" {
-		t.Fatalf("exit %v, got %+v, problems %v", res.exit, cfg, argsProblems(res.rec))
-	}
-}
-
-// With WithConfigProviders the program chose where configuration comes from, and flags
-// are not in that list unless it says so: arguments that nothing reads fail the
-// run rather than being ignored.
-func TestFlagsAreNotReadWhenProvidersAreChosen(t *testing.T) {
-	var cfg argsConfig
-
-	res := runArgs(t, []string{"--addr=:9"}, func(f *foundation.F) {
-		f.Load(&cfg)
-	}, foundation.WithConfigProviders(envOf(nil)))
-
-	if cfg.Addr != "" || !slices.Equal(res.exit, []int{1}) {
-		t.Fatalf("exit %v, got %+v", res.exit, cfg)
-	}
-}
-
-// ... and with the flags provider named, it is the one that reads them.
-func TestFlagsCanBeNamedInTheProviders(t *testing.T) {
-	var cfg argsConfig
-
-	args := []string{"--addr=:9"}
-
-	res := runArgs(t, args, func(f *foundation.F) {
-		f.Load(&cfg)
-	}, foundation.WithConfigProviders(envOf(nil), flags.New(flags.WithArgs(args))))
+		f.Config().Load(&cfg)
+	}, withStrict())
 
 	if len(res.exit) != 0 || cfg.Addr != ":9" {
 		t.Fatalf("exit %v, got %+v, problems %v", res.exit, cfg, argsProblems(res.rec))
@@ -387,7 +361,7 @@ func TestAMissingRequiredFieldNamesTheFlag(t *testing.T) {
 	}
 
 	res := runArgs(t, nil, func(f *foundation.F) {
-		f.Load(&cfg{})
+		f.Config().Load(&cfg{})
 	})
 
 	problems := argsProblems(res.rec)
@@ -404,7 +378,7 @@ func TestAFlagSatisfiesARequiredField(t *testing.T) {
 	var got cfg
 
 	res := runArgs(t, []string{"--port=80"}, func(f *foundation.F) {
-		f.Load(&got)
+		f.Config().Load(&got)
 	})
 
 	if len(res.exit) != 0 || got.Port != 80 {
@@ -422,7 +396,7 @@ func TestFlagValuesAreExpandedLikeAnyProvidersWhenTheFieldAsksFor(t *testing.T) 
 	var got cfg
 
 	res := runArgs(t, []string{"--dsn=${HOME}"}, func(f *foundation.F) {
-		f.Load(&got)
+		f.Config().Load(&got)
 	}, lookupEnvOf(map[string]string{"HOME": "/home/x"}))
 
 	if len(res.exit) != 0 {
@@ -442,7 +416,7 @@ func TestFlagsAreNotAllowedOnAFieldReadFromAFile(t *testing.T) {
 	const secret = "hunter2-LEAK-9f3a"
 
 	res := runArgs(t, []string{"--password=" + secret}, func(f *foundation.F) {
-		f.Load(&cfg{})
+		f.Config().Load(&cfg{})
 	})
 
 	if !slices.Equal(res.exit, []int{1}) || strings.Contains(logText(res.rec), secret) {
@@ -498,7 +472,7 @@ func TestWithoutTheDryRunFlagThereIsNoDryRun(t *testing.T) {
 		res := runArgs(t, args, func(f *foundation.F) {
 			seen = f.DryRun()
 
-			f.Load(&argsConfig{})
+			f.Config().Load(&argsConfig{})
 		})
 
 		if seen || len(res.exit) != 0 {
@@ -527,7 +501,7 @@ func TestDryRunFlagAndOptionAreBothWaysToAskForOne(t *testing.T) {
 
 func TestDryRunFlagWithAMistakeInTheConfiguration(t *testing.T) {
 	res := runArgs(t, []string{"--dry-run", "--port=many"}, func(f *foundation.F) {
-		f.Load(&argsConfig{})
+		f.Config().Load(&argsConfig{})
 	})
 
 	if !slices.Equal(res.exit, []int{1}) {
@@ -555,7 +529,7 @@ func TestDryRunAfterAMarkerIsNotTheRootsFlag(t *testing.T) {
 	res := runArgs(t, []string{"--api", "--dry-run"}, func(f *foundation.F) {
 		seen = f.DryRun()
 
-		f.Run("api", func(f *foundation.F) { f.Load(&argsWorker{}) })
+		f.Run("api", func(f *foundation.F) { f.Config().Load(&argsWorker{}) })
 	})
 
 	if seen || !slices.Equal(res.exit, []int{1}) {
@@ -584,7 +558,7 @@ func TestTheRootCannotClaimTheFrameworksFlags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			res := runArgs(t, nil, func(f *foundation.F) {
-				f.Load(tt.dst)
+				f.Config().Load(tt.dst)
 			})
 
 			if !slices.Equal(res.exit, []int{1}) || len(argsProblems(res.rec)) != 1 {
@@ -603,7 +577,7 @@ func TestAChildCanUseTheWordsTheRootHasReserved(t *testing.T) {
 	var got cfg
 
 	res := runArgs(t, []string{"--api", "--dry-run"}, func(f *foundation.F) {
-		f.Run("api", func(f *foundation.F) { f.Load(&got) })
+		f.Run("api", func(f *foundation.F) { f.Config().Load(&got) })
 	})
 
 	if len(res.exit) != 0 || !got.Run {
@@ -618,7 +592,7 @@ func TestDryRunFlagWorksWithChosenProviders(t *testing.T) {
 
 	res := runArgs(t, []string{"--dry-run"}, func(f *foundation.F) {
 		seen = f.DryRun()
-	}, foundation.WithConfigProviders(envOf(nil)))
+	}, withProviders(envOf(nil)))
 
 	if !seen || len(res.exit) != 0 {
 		t.Fatalf("DryRun() = %v, exit %v", seen, res.exit)
@@ -628,7 +602,7 @@ func TestDryRunFlagWorksWithChosenProviders(t *testing.T) {
 // A dry run reports an unknown flag, as the end of startup does for a real one.
 func TestDryRunReportsUnknownFlags(t *testing.T) {
 	res := runArgs(t, []string{"--dry-run", "--nope"}, func(f *foundation.F) {
-		f.Load(&argsConfig{})
+		f.Config().Load(&argsConfig{})
 	})
 
 	if !slices.Equal(res.exit, []int{1}) {

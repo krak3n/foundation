@@ -134,130 +134,14 @@ func newFake(name, sets string, rec *recorder) *fakeLayer {
 	return &fakeLayer{name: name, sets: sets, rec: rec}
 }
 
-// layerCase is one layer, with a way to add fakes to it and to replace it with
-// them. Each fake sets A to its own name.
-type layerCase struct {
-	name string
-
-	with func(rec *recorder, names ...string) foundation.Option
-	set  func(rec *recorder, names ...string) foundation.Option
-
-	// setup makes the default for the layer present, so it can be seen to be
-	// read, or not. The default sets B to "default". nil if the layer has none,
-	// as the document and remote layers don't: they are empty until a program
-	// names something.
-	setup func(t *testing.T) []foundation.Option
-}
-
-func layerCases() []layerCase {
-	return []layerCase{
-		{
-			name: "document",
-			with: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.DocumentLayer
-				for _, n := range names {
-					layers = append(layers, docFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.WithDocumentConfig(layers...)
-			},
-			set: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.DocumentLayer
-				for _, n := range names {
-					layers = append(layers, docFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.SetDocumentConfig(layers...)
-			},
-		},
-		{
-			name: "remote",
-			with: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.RemoteLayer
-				for _, n := range names {
-					layers = append(layers, remoteFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.WithRemoteConfig(layers...)
-			},
-			set: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.RemoteLayer
-				for _, n := range names {
-					layers = append(layers, remoteFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.SetRemoteConfig(layers...)
-			},
-		},
-		{
-			name: "environment",
-			with: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.EnvironmentLayer
-				for _, n := range names {
-					layers = append(layers, envFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.WithEnvironmentConfig(layers...)
-			},
-			set: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.EnvironmentLayer
-				for _, n := range names {
-					layers = append(layers, envFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.SetEnvironmentConfig(layers...)
-			},
-			setup: func(t *testing.T) []foundation.Option {
-				inTempDir(t)
-				t.Setenv("SVC_B", "default")
-
-				return nil
-			},
-		},
-		{
-			name: "command",
-			with: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.CommandLayer
-				for _, n := range names {
-					layers = append(layers, cmdFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.WithCommandConfig(layers...)
-			},
-			set: func(rec *recorder, names ...string) foundation.Option {
-				var layers []config.CommandLayer
-				for _, n := range names {
-					layers = append(layers, cmdFake{newFake(n, "A", rec)})
-				}
-
-				return foundation.SetCommandConfig(layers...)
-			},
-			setup: func(t *testing.T) []foundation.Option {
-				inTempDir(t)
-
-				return []foundation.Option{foundation.WithArgs([]string{"--b", "default"})}
-			},
-		},
-	}
-}
-
-// load runs a root function that loads a layered, and returns it with what
-// happened.
-func load(t *testing.T, opts ...foundation.Option) (layered, loadResult) {
-	t.Helper()
-
-	var got layered
-
-	return got, loadWith(t, &got, nil, opts...)
-}
-
-// refused asserts that Run stopped startup before the root function ran, and
-// that no provider was asked for anything.
+// refused asserts that the program stopped before it read anything: the root
+// function did not get past choosing its providers, and no provider was asked for
+// anything.
 func refused(t *testing.T, res loadResult, rec *recorder) {
 	t.Helper()
 
 	if res.finished {
-		t.Error("the root function ran, but the options should have stopped startup")
+		t.Error("the root function ran on, but the providers should have stopped it")
 	}
 
 	if !slices.Equal(res.exit, []int{1}) {
@@ -269,51 +153,44 @@ func refused(t *testing.T, res loadResult, rec *recorder) {
 	}
 
 	if rec != nil && rec.any() {
-		t.Errorf("a provider was used although startup was refused: %v", rec.calls)
+		t.Errorf("a provider was used although the program was refused: %v", rec.calls)
 	}
 }
 
-// The order of the layers belongs to the framework: it doesn't depend on the
-// order the options are given in, and each layer overrides the ones below it.
+// load runs a root function that loads a layered, and returns it with what
+// happened.
+func load(t *testing.T, opts ...any) (layered, loadResult) {
+	t.Helper()
+
+	var got layered
+
+	return got, loadWith(t, &got, nil, opts...)
+}
+
+// The order of the layers belongs to the framework: it doesn't depend on the order
+// the providers are given in, and each layer overrides the ones below it, with the
+// flags of WithArgs on top.
 func TestLayersHaveAFixedOrder(t *testing.T) {
-	for _, mode := range []string{"with", "set"} {
-		t.Run(mode, func(t *testing.T) {
-			inTempDir(t)
+	inTempDir(t)
 
-			rec := &recorder{}
+	rec := &recorder{}
 
-			// Given in the wrong order on purpose.
-			cmd, envl, remote, doc := cmdFake{newFake("cmd", "D", rec)}, envFake{newFake("env", "CD", rec)},
-				remoteFake{newFake("remote", "BCD", rec)}, docFake{newFake("doc", "ABCD", rec)}
+	// Given in the wrong order on purpose.
+	envl, remote, doc := envFake{newFake("env", "CD", rec)},
+		remoteFake{newFake("remote", "BCD", rec)}, docFake{newFake("doc", "ABCD", rec)}
 
-			var opts []foundation.Option
+	got, res := load(t, withAdded(envl, remote, doc), foundation.WithArgs([]string{"--d", "flag"}))
 
-			if mode == "with" {
-				opts = []foundation.Option{
-					foundation.WithCommandConfig(cmd), foundation.WithEnvironmentConfig(envl),
-					foundation.WithRemoteConfig(remote), foundation.WithDocumentConfig(doc),
-				}
-			} else {
-				opts = []foundation.Option{
-					foundation.SetCommandConfig(cmd), foundation.SetEnvironmentConfig(envl),
-					foundation.SetRemoteConfig(remote), foundation.SetDocumentConfig(doc),
-				}
-			}
+	if !res.finished {
+		t.Fatalf("Load failed: %+v", res.problems)
+	}
 
-			got, res := load(t, opts...)
+	if want := []string{"doc", "remote", "env"}; !slices.Equal(rec.only("load:"), want) {
+		t.Errorf("providers were asked in the order %v, want %v", rec.only("load:"), want)
+	}
 
-			if !res.finished {
-				t.Fatalf("Load failed: %+v", res.problems)
-			}
-
-			if want := []string{"doc", "remote", "env", "cmd"}; !slices.Equal(rec.only("load:"), want) {
-				t.Errorf("providers were asked in the order %v, want %v", rec.only("load:"), want)
-			}
-
-			if want := (layered{A: "doc", B: "remote", C: "env", D: "cmd"}); got != want {
-				t.Errorf("got %+v, want %+v: each layer should override the ones below it", got, want)
-			}
-		})
+	if want := (layered{A: "doc", B: "remote", C: "env", D: "flag"}); got != want {
+		t.Errorf("got %+v, want %+v: each layer should override the ones below it", got, want)
 	}
 }
 
@@ -350,7 +227,7 @@ func TestAFileTheProgramNamesIsTheBottomOfTheStack(t *testing.T) {
 	t.Setenv("SVC_C", "env")
 
 	got, res := load(t,
-		foundation.WithDocumentConfig(json.File("config.json")),
+		withAdded(json.File("config.json")),
 		foundation.WithArgs([]string{"--c", "flag"}),
 	)
 
@@ -372,8 +249,8 @@ func TestDocumentsInTheLayerAreReadInTheOrderGiven(t *testing.T) {
 	writeConfigJSON(t, dir, `{"svc": {"a": "first", "b": "first"}}`)
 
 	got, res := load(t,
-		foundation.WithDocumentConfig(json.File("config.json")),
-		foundation.WithDocumentConfig(json.Raw([]byte(`{"svc": {"a": "second"}}`))),
+		withAdded(json.File("config.json")),
+		withAdded(json.Raw([]byte(`{"svc": {"a": "second"}}`))),
 	)
 
 	if !res.finished {
@@ -403,10 +280,10 @@ func TestNoVariableChoosesAFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, value)
 
-			for _, opts := range [][]foundation.Option{
+			for _, opts := range [][]any{
 				nil,
 				{lookupEnvOf(map[string]string{name: value})},
-				{foundation.WithDocumentConfig(json.Raw([]byte(`{"svc": {"b": "raw"}}`)))},
+				{withAdded(json.Raw([]byte(`{"svc": {"b": "raw"}}`)))},
 			} {
 				got, res := load(t, opts...)
 
@@ -429,7 +306,7 @@ func TestStrictModeDoesNotLookAtAFileNobodyNamed(t *testing.T) {
 
 	writeConfigJSON(t, dir, `{"svc": {"typo": "x"}}`)
 
-	if _, res := load(t, foundation.WithStrictConfig()); !res.finished || len(res.exit) != 0 {
+	if _, res := load(t, withStrict()); !res.finished || len(res.exit) != 0 {
 		t.Fatalf("finished %v, exit %v", res.finished, res.exit)
 	}
 }
@@ -446,7 +323,7 @@ func TestAnEmptyFilePathIsAMistake(t *testing.T) {
 		"required": json.File("", config.WithRequired()),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, res := load(t, foundation.WithDocumentConfig(p))
+			_, res := load(t, withAdded(p))
 
 			if res.finished || !slices.Equal(res.exit, []int{1}) {
 				t.Fatalf("finished %v, exit %v, want the run to fail", res.finished, res.exit)
@@ -455,304 +332,25 @@ func TestAnEmptyFilePathIsAMistake(t *testing.T) {
 	}
 }
 
-// A group of options shared by several programs is a foundation.Options. A
-// function that returns one gives each run its own providers.
-func TestAGroupOfLayerOptionsCanBeShared(t *testing.T) {
-	dir := inTempDir(t)
-
-	writeConfigJSON(t, dir, `{"svc": {"a": "shared", "b": "shared"}}`)
-
-	shared := func() foundation.Option {
-		return foundation.Options{
-			foundation.WithDocumentConfig(json.File("config.json")),
-			foundation.WithRemoteConfig(remoteFake{newFake("remote", "B", &recorder{})}),
-		}
-	}
-
-	for range 2 {
-		got, res := load(t, shared(), foundation.WithDocumentConfig(json.Raw([]byte(`{"svc": {"c": "own"}}`))))
-
-		if !res.finished {
-			t.Fatalf("Load failed: %+v", res.problems)
-		}
-
-		if want := (layered{A: "shared", B: "remote", C: "own"}); got != want {
-			t.Fatalf("got %+v, want %+v", got, want)
-		}
-	}
-}
-
-// With adds to what a layer holds, after the default; Set replaces it, so the
-// default is not read at all.
-func TestWithAddsToALayerAndSetReplacesIt(t *testing.T) {
-	for _, lc := range layerCases() {
-		t.Run(lc.name, func(t *testing.T) {
-			t.Run("with", func(t *testing.T) {
-				var opts []foundation.Option
-
-				if lc.setup != nil {
-					opts = lc.setup(t)
-				} else {
-					inTempDir(t)
-				}
-
-				rec := &recorder{}
-
-				got, res := load(t, append(opts, lc.with(rec, "added"))...)
-
-				if !res.finished {
-					t.Fatalf("Load failed: %+v", res.problems)
-				}
-
-				if got.A != "added" {
-					t.Errorf("A = %q, want the provider that was added", got.A)
-				}
-
-				if lc.setup != nil && got.B != "default" {
-					t.Errorf("B = %q, want the default of the layer to be kept", got.B)
-				}
-			})
-
-			if lc.setup == nil {
-				t.Run("set", func(t *testing.T) {
-					inTempDir(t)
-
-					rec := &recorder{}
-
-					got, res := load(t, lc.set(rec, "only"))
-
-					if !res.finished || got.A != "only" {
-						t.Fatalf("got %+v (finished %v)", got, res.finished)
-					}
-				})
-
-				return
-			}
-
-			t.Run("set", func(t *testing.T) {
-				opts := lc.setup(t)
-
-				rec := &recorder{}
-
-				got, res := load(t, append(opts, lc.set(rec, "only"))...)
-
-				if lc.name == "command" {
-					// The arguments are still given, and nothing reads them now: that
-					// is a mistake, reported, rather than flags that are quietly dropped.
-					if res.finished && len(res.exit) == 0 {
-						t.Fatalf("arguments nothing reads were accepted: %+v", got)
-					}
-
-					return
-				}
-
-				if !res.finished {
-					t.Fatalf("Load failed: %+v", res.problems)
-				}
-
-				if got.A != "only" {
-					t.Errorf("A = %q, want the provider that was set", got.A)
-				}
-
-				if got.B != "" {
-					t.Errorf("B = %q, want the default of the layer to be gone", got.B)
-				}
-			})
-		})
-	}
-}
-
-// Within a layer, later entries override earlier ones, and options apply in the
-// order they are given.
-func TestOptionsApplyInTheOrderGiven(t *testing.T) {
-	for _, lc := range layerCases() {
-		t.Run(lc.name, func(t *testing.T) {
-			tests := []struct {
-				name string
-				opts func(rec *recorder) []foundation.Option
-				want []string
-			}{
-				{"entries of one option", func(r *recorder) []foundation.Option {
-					return []foundation.Option{lc.set(r, "one", "two")}
-				}, []string{"one", "two"}},
-				{"with then with", func(r *recorder) []foundation.Option {
-					return []foundation.Option{lc.set(r, "zero"), lc.with(r, "one"), lc.with(r, "two")}
-				}, []string{"zero", "one", "two"}},
-				{"set then with", func(r *recorder) []foundation.Option {
-					return []foundation.Option{lc.set(r, "one"), lc.with(r, "two")}
-				}, []string{"one", "two"}},
-				{"with then set", func(r *recorder) []foundation.Option {
-					return []foundation.Option{lc.with(r, "one"), lc.set(r, "two")}
-				}, []string{"two"}},
-				{"set then set", func(r *recorder) []foundation.Option {
-					return []foundation.Option{lc.set(r, "one"), lc.set(r, "two")}
-				}, []string{"two"}},
-			}
-
-			for _, tt := range tests {
-				t.Run(tt.name, func(t *testing.T) {
-					inTempDir(t)
-
-					rec := &recorder{}
-
-					got, res := load(t, tt.opts(rec)...)
-
-					if !res.finished {
-						t.Fatalf("Load failed: %+v", res.problems)
-					}
-
-					if !slices.Equal(rec.only("load:"), tt.want) {
-						t.Errorf("providers were asked %v, want %v", rec.only("load:"), tt.want)
-					}
-
-					if got.A != tt.want[len(tt.want)-1] {
-						t.Errorf("A = %q, want the last provider's %q", got.A, tt.want[len(tt.want)-1])
-					}
-				})
-			}
-		})
-	}
-}
-
-// WithConfigProviders is the whole stack, chosen by the program, in the order
-// given, with no layers and none of the defaults.
-func TestWithConfigProvidersIsExplicit(t *testing.T) {
-	dir := inTempDir(t)
-
-	writeConfigJSON(t, dir, `{"svc": {"b": "file"}}`)
-
-	t.Setenv("SVC_C", "env")
-
-	rec := &recorder{}
-
-	// Plain providers: nothing says which layer, because there are none.
-	got, res := load(t, foundation.WithConfigProviders(newFake("one", "AD", rec), newFake("two", "A", rec)))
-
-	if !res.finished {
-		t.Fatalf("Load failed: %+v", res.problems)
-	}
-
-	if want := []string{"one", "two"}; !slices.Equal(rec.only("load:"), want) {
-		t.Errorf("providers were asked %v, want %v", rec.only("load:"), want)
-	}
-
-	if want := (layered{A: "two", D: "one"}); got != want {
-		t.Errorf("got %+v, want %+v: no default provider should have been read", got, want)
-	}
-}
-
-func TestWithConfigProvidersWithNoneLoadsNothing(t *testing.T) {
-	dir := inTempDir(t)
-
-	writeConfigJSON(t, dir, `{"svc": {"a": "file"}}`)
-
-	t.Setenv("SVC_B", "env")
-
-	got, res := load(t, foundation.WithConfigProviders())
-
-	if !res.finished || got != (layered{}) {
-		t.Fatalf("got %+v (finished %v), want nothing loaded", got, res.finished)
-	}
-}
-
-// The two ways of choosing providers don't mix: using both would leave it unclear
-// which one the program meant, so it is a startup error whichever comes first.
-func TestExplicitProvidersCannotBeCombinedWithLayers(t *testing.T) {
-	for _, lc := range layerCases() {
-		for _, mode := range []string{"with", "set"} {
-			for _, explicitFirst := range []bool{true, false} {
-				name := lc.name + "/" + mode
-				if explicitFirst {
-					name += "/explicit first"
-				} else {
-					name += "/explicit last"
-				}
-
-				t.Run(name, func(t *testing.T) {
-					inTempDir(t)
-
-					rec := &recorder{}
-
-					layer := lc.with(rec, "layer")
-					if mode == "set" {
-						layer = lc.set(rec, "layer")
-					}
-
-					explicit := foundation.WithConfigProviders(newFake("explicit", "A", rec))
-
-					opts := []foundation.Option{explicit, layer}
-					if !explicitFirst {
-						opts = []foundation.Option{layer, explicit}
-					}
-
-					_, res := load(t, opts...)
-
-					refused(t, res, rec)
-				})
-			}
-		}
-	}
-}
-
-// What a program can get wrong with the options stops startup: nothing is read,
-// and nothing starts.
-func TestBadLayerOptionsStopStartup(t *testing.T) {
-	var (
-		nilDoc    config.DocumentLayer
-		nilRemote config.RemoteLayer
-		nilEnv    config.EnvironmentLayer
-		nilCmd    config.CommandLayer
-	)
-
-	tests := map[string]foundation.Option{
-		"nil document (with)":    foundation.WithDocumentConfig(nilDoc),
-		"nil document (set)":     foundation.SetDocumentConfig(nilDoc),
-		"nil remote (with)":      foundation.WithRemoteConfig(nilRemote),
-		"nil remote (set)":       foundation.SetRemoteConfig(nilRemote),
-		"nil environment (with)": foundation.WithEnvironmentConfig(nilEnv),
-		"nil environment (set)":  foundation.SetEnvironmentConfig(nilEnv),
-		"nil command (with)":     foundation.WithCommandConfig(nilCmd),
-		"nil command (set)":      foundation.SetCommandConfig(nilCmd),
-
-		// An empty list is a mistake such as spreading a slice that has nothing in
-		// it, not a way of turning a layer off: WithConfigProviders() does that.
-		"empty document (with)":    foundation.WithDocumentConfig(),
-		"empty document (set)":     foundation.SetDocumentConfig(),
-		"empty remote (with)":      foundation.WithRemoteConfig(),
-		"empty remote (set)":       foundation.SetRemoteConfig(),
-		"empty environment (with)": foundation.WithEnvironmentConfig(),
-		"empty environment (set)":  foundation.SetEnvironmentConfig(),
-		"empty command (with)":     foundation.WithCommandConfig(),
-		"empty command (set)":      foundation.SetCommandConfig(),
-	}
-
-	for name, opt := range tests {
-		t.Run(name, func(t *testing.T) {
-			inTempDir(t)
-
-			_, res := load(t, opt)
-
-			refused(t, res, nil)
-		})
-	}
-}
-
 // Two entries for the same file would read it twice, and one of them wins by
 // accident, so it is refused, however the path is spelt, and including the file
 // the default layer already reads.
 func TestTheSameFileTwiceInTheDocumentLayerIsRefused(t *testing.T) {
-	tests := map[string]func(dir string) []foundation.Option{
-		"twice in a set": func(string) []foundation.Option {
-			return []foundation.Option{foundation.SetDocumentConfig(json.File("a.json"), json.File("a.json"))}
+	tests := map[string]func(dir string) []any{
+		"twice in a set": func(string) []any {
+			return []any{withProviders(json.File("a.json"), json.File("a.json"))}
 		},
-		"spelt differently": func(string) []foundation.Option {
-			return []foundation.Option{foundation.SetDocumentConfig(json.File("a.json"), json.File("./sub/../a.json"))}
+		"twice in an add": func(string) []any {
+			return []any{withAdded(json.File("a.json"), json.File("a.json"))}
 		},
-		"absolute and relative": func(dir string) []foundation.Option {
-			return []foundation.Option{foundation.SetDocumentConfig(json.File("a.json"), json.File(filepath.Join(dir, "a.json")))}
+		"spelt differently": func(string) []any {
+			return []any{withAdded(json.File("a.json"), json.File("./sub/../a.json"))}
 		},
-		"with two options": func(string) []foundation.Option {
-			return []foundation.Option{foundation.SetDocumentConfig(json.File("a.json")), foundation.WithDocumentConfig(json.File("a.json"))}
+		"absolute and relative": func(dir string) []any {
+			return []any{withAdded(json.File("a.json"), json.File(filepath.Join(dir, "a.json")))}
+		},
+		"in two adds": func(string) []any {
+			return []any{withAdded(json.File("a.json")), withAdded(json.File("a.json"))}
 		},
 	}
 
@@ -773,7 +371,7 @@ func TestTheSameFileTwiceInTheDocumentLayerIsRefused(t *testing.T) {
 		writeFile(t, dir, "a.json", `{"svc": {"a": "a"}}`)
 		writeFile(t, dir, "b.json", `{"svc": {"a": "b"}}`)
 
-		got, res := load(t, foundation.SetDocumentConfig(json.File("a.json"), json.File("b.json")))
+		got, res := load(t, withProviders(json.File("a.json"), json.File("b.json")))
 
 		if !res.finished || got.A != "b" {
 			t.Fatalf("got %+v (finished %v)", got, res.finished)
@@ -791,7 +389,7 @@ func TestTheEnvironmentOverridesTheRemoteLayer(t *testing.T) {
 
 	rec := &recorder{}
 
-	got, res := load(t, foundation.WithRemoteConfig(remoteFake{newFake("remote", "AB", rec)}))
+	got, res := load(t, withAdded(remoteFake{newFake("remote", "AB", rec)}))
 
 	if !res.finished {
 		t.Fatalf("Load failed: %+v", res.problems)
@@ -805,16 +403,15 @@ func TestTheEnvironmentOverridesTheRemoteLayer(t *testing.T) {
 // Everything that looks at the providers sees one list in one order: loading,
 // the strict check, the keys named for a missing required field, and help.
 func TestEveryConsumerSeesTheSameOrder(t *testing.T) {
-	order := func(rec *recorder) foundation.Option {
-		return foundation.Options{
-			foundation.WithDocumentConfig(docFake{newFake("doc", "", rec)}),
-			foundation.WithRemoteConfig(remoteFake{newFake("remote", "", rec)}),
-			foundation.WithEnvironmentConfig(envFake{newFake("env", "", rec)}),
-			foundation.WithCommandConfig(cmdFake{newFake("cmd", "", rec)}),
-		}
+	order := func(rec *recorder) any {
+		return withAdded(
+			docFake{newFake("doc", "", rec)},
+			remoteFake{newFake("remote", "", rec)},
+			envFake{newFake("env", "", rec)},
+		)
 	}
 
-	want := []string{"doc", "remote", "env", "cmd"}
+	want := []string{"doc", "remote", "env"}
 
 	t.Run("load", func(t *testing.T) {
 		inTempDir(t)
@@ -835,7 +432,7 @@ func TestEveryConsumerSeesTheSameOrder(t *testing.T) {
 
 		rec := &recorder{}
 
-		if _, res := load(t, order(rec), foundation.WithStrictConfig()); !res.finished {
+		if _, res := load(t, order(rec), withStrict()); !res.finished {
 			t.Fatalf("Load failed: %+v", res.problems)
 		}
 
@@ -856,7 +453,7 @@ func TestEveryConsumerSeesTheSameOrder(t *testing.T) {
 		}
 
 		// Each key is listed where its layer sits.
-		wantKeys := "doc-key, remote-key, SVC_A, env-key, cmd-key"
+		wantKeys := "doc-key, remote-key, SVC_A, env-key"
 
 		if got := res.problems[0].attrs["key"]; got != wantKeys {
 			t.Errorf("key = %q, want %q", got, wantKeys)
@@ -949,7 +546,7 @@ func TestADirectoryOfFilesIsInTheDocumentLayer(t *testing.T) {
 
 	var cfg loadConfig
 
-	res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.Dir(dir)))
+	res := loadWith(t, &cfg, nil, withAdded(json.Dir(dir)))
 
 	if !res.finished || cfg.Addr != "base" || cfg.Name != "site" {
 		t.Fatalf("got %+v (finished %v, problems %+v)", cfg, res.finished, res.problems)
@@ -959,7 +556,7 @@ func TestADirectoryOfFilesIsInTheDocumentLayer(t *testing.T) {
 
 	cfg = loadConfig{}
 
-	res = loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.Dir(dir)))
+	res = loadWith(t, &cfg, nil, withAdded(json.Dir(dir)))
 
 	if !res.finished || cfg.Addr != "base" || cfg.Name != "env" {
 		t.Fatalf("the environment should win over the directory: %+v (finished %v)", cfg, res.finished)
@@ -978,7 +575,7 @@ func TestADirectoryAndAFileInOneLayer(t *testing.T) {
 
 	var cfg loadConfig
 
-	res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.Dir(dir), json.File(file)))
+	res := loadWith(t, &cfg, nil, withAdded(json.Dir(dir), json.File(file)))
 
 	if !res.finished || cfg.Addr != "dir" || cfg.Name != "file" {
 		t.Fatalf("got %+v (finished %v)", cfg, res.finished)
@@ -994,7 +591,7 @@ func TestTheSameDirectoryTwiceIsRefused(t *testing.T) {
 
 	var cfg loadConfig
 
-	res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.Dir(dir), json.Dir(dir+string(filepath.Separator)+".")))
+	res := loadWith(t, &cfg, nil, withAdded(json.Dir(dir), json.Dir(dir+string(filepath.Separator)+".")))
 
 	if res.finished || !slices.Equal(res.exit, []int{1}) {
 		t.Fatalf("finished %v, exit %v: the same directory twice should stop startup", res.finished, res.exit)
@@ -1010,8 +607,8 @@ func TestADirectoryChosenByAVariable(t *testing.T) {
 
 	writeFile(t, dir, "a.json", `{"svc": {"addr": "chosen"}}`)
 
-	opt := func() foundation.Option {
-		return foundation.WithDocumentConfig(json.DirFromEnv("SHOP_CONFIGS"))
+	opt := func() any {
+		return withAdded(json.DirFromEnv("SHOP_CONFIGS"))
 	}
 
 	var cfg loadConfig
@@ -1038,7 +635,7 @@ func TestStrictConfigChecksEveryFileOfTheDirectory(t *testing.T) {
 
 	var cfg loadConfig
 
-	res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.Dir(dir)), foundation.WithStrictConfig())
+	res := loadWith(t, &cfg, nil, withAdded(json.Dir(dir)), withStrict())
 
 	if !slices.Equal(res.exit, []int{1}) {
 		t.Fatalf("exit codes %v, want [1] for the unknown key", res.exit)
@@ -1062,9 +659,9 @@ func TestAConfigurationFileThatOthersCanWriteStopsStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for name, opt := range map[string]foundation.Option{
-		"file":      foundation.WithDocumentConfig(json.File(file)),
-		"directory": foundation.WithDocumentConfig(json.Dir(dir)),
+	for name, opt := range map[string]any{
+		"file":      withAdded(json.File(file)),
+		"directory": withAdded(json.Dir(dir)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var cfg loadConfig
@@ -1079,7 +676,7 @@ func TestAConfigurationFileThatOthersCanWriteStopsStartup(t *testing.T) {
 
 	var cfg loadConfig
 
-	res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.File(file, config.WithoutPermissionCheck())))
+	res := loadWith(t, &cfg, nil, withAdded(json.File(file, config.WithoutPermissionCheck())))
 
 	if !res.finished || cfg.Addr != "canary" {
 		t.Fatalf("with the opt-out: got %+v (finished %v)", cfg, res.finished)

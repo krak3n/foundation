@@ -90,7 +90,7 @@ func (c *cfgProgram) fn(body func(f *foundation.F, n int, cfg cfgDoc)) foundatio
 	return func(f *foundation.F) {
 		var cfg cfgDoc
 
-		f.Load(&cfg)
+		f.Config().Load(&cfg)
 
 		if f.DryRun() {
 			c.candidates.Add(1)
@@ -135,7 +135,7 @@ func TestAnEditToAFileThatAsksToRestartRestartsTheProgram(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -143,7 +143,9 @@ func TestAnEditToAFileThatAsksToRestartRestartsTheProgram(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{":1", ":2"}) {
 			t.Fatalf("the instances read %v, want [:1 :2]", got)
@@ -173,11 +175,13 @@ func TestAFileThatDidNotAskIsNotWatched(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			time.Sleep(time.Minute)
 
 			f.Shutdown("done")
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, config.WithRequired())))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, config.WithRequired()))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{":1"}) {
 			t.Fatalf("the instances read %v, want one instance", got)
@@ -215,7 +219,7 @@ func TestABadEditIsRejectedAndTheInstanceKeepsRunning(t *testing.T) {
 			alive    error
 		)
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -229,7 +233,9 @@ func TestABadEditIsRejectedAndTheInstanceKeepsRunning(t *testing.T) {
 			alive = f.Context().Err()
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if rejected != 1 {
 			t.Errorf("%d rejections before the fix, want 1", rejected)
@@ -263,7 +269,7 @@ func TestAnOptionalFileThatAppearsRestartsTheProgram(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -271,7 +277,9 @@ func TestAnOptionalFileThatAppearsRestartsTheProgram(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{"", ":2"}) {
 			t.Fatalf("the instances read %q, want [\"\" \":2\"]", got)
@@ -306,11 +314,13 @@ func TestARequiredFileThatIsRemovedIsRejected(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			time.Sleep(30 * time.Second)
 
 			f.Shutdown("done")
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, asked, config.WithRequired())))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, asked, config.WithRequired()))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); len(got) != 1 {
 			t.Fatalf("the instances read %v, want only the first", got)
@@ -357,7 +367,7 @@ func TestADirectoryIsWatchedForTheDocumentsItReads(t *testing.T) {
 			restartsHere int
 		)
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -372,7 +382,9 @@ func TestADirectoryIsWatchedForTheDocumentsItReads(t *testing.T) {
 			edit(t, a, addrDoc(":2"), 2)
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.Dir(dir, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.Dir(dir, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if restartsHere != 0 {
 			t.Errorf("%d restarts for files that are not documents", restartsHere)
@@ -412,6 +424,8 @@ func TestAChangeBeforeTheFirstLoadIsNotMissed(t *testing.T) {
 		)
 
 		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Add(json.File(path, asked))
+
 			if f.DryRun() {
 				return
 			}
@@ -425,7 +439,7 @@ func TestAChangeBeforeTheFirstLoadIsNotMissed(t *testing.T) {
 
 			var cfg cfgDoc
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			if n > 1 {
 				f.Shutdown("done")
@@ -438,7 +452,7 @@ func TestAChangeBeforeTheFirstLoadIsNotMissed(t *testing.T) {
 			case <-time.After(time.Minute):
 				f.Shutdown("the change before the load was missed")
 			}
-		}, quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, asked)))
+		}, quick(foundation.RestartPolicy{}))
 
 		if got := instances.Load(); got != 2 {
 			t.Fatalf("%d instances ran, want 2: a change before the first load was missed", got)
@@ -477,13 +491,15 @@ func TestAFloodOfEditsIsBoundedByTheRestartPolicy(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			select {
 			case <-f.Context().Done():
 			case <-time.After(time.Until(deadline)):
 				f.Shutdown("done")
 			}
-		}), quick(foundation.RestartPolicy{Limit: 3}), foundation.WithDocumentConfig(json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, asked))
+		}), quick(foundation.RestartPolicy{Limit: 3}))
 
 		assertExitCodes(t, exit)
 
@@ -528,7 +544,7 @@ func TestAnEnvironmentPathIsNeverLogged(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -536,7 +552,9 @@ func TestAnEnvironmentPathIsNeverLogged(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.FileFromEnv("SVC_CONFIG", asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.FileFromEnv("SVC_CONFIG", asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{":1", ":2"}) {
 			t.Fatalf("the instances read %v, want [:1 :2]", got)
@@ -581,8 +599,10 @@ func TestTheWatchSaysWhatItIsWatching(t *testing.T) {
 		file := filepath.Join(dir, "svc.json")
 
 		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Add(json.File(file, asked), json.Dir(dir, asked), json.File(file+"x"))
+
 			f.Shutdown("done")
-		}, foundation.WithDocumentConfig(json.File(file, asked), json.Dir(dir, asked), json.File(file+"x")))
+		})
 
 		started := entriesNamed(recorder, "watching configuration")
 		if len(started) != 1 {
@@ -609,9 +629,11 @@ func TestAProviderWithNothingToWatchStartsNoWatch(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			f.Shutdown("done")
-		}), foundation.WithDocumentConfig(json.FileFromEnv("SVC_CONFIG", asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.FileFromEnv("SVC_CONFIG", asked))
+		}))
 
 		assertExitCodes(t, exit)
 
@@ -636,8 +658,8 @@ func TestNothingIsWatchedInADryRunOrHelp(t *testing.T) {
 		codes, recorder := dryRun(t, func(f *foundation.F) {
 			var cfg cfgDoc
 
-			f.Load(&cfg)
-		}, foundation.WithDocumentConfig(json.File(path, asked)))
+			f.Config().Load(&cfg)
+		}, withAdded(json.File(path, asked)))
 
 		if len(codes) != 0 {
 			t.Errorf("exit codes %v", codes)
@@ -657,10 +679,12 @@ func TestNothingIsWatchedInADryRunOrHelp(t *testing.T) {
 		var out bytes.Buffer
 
 		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Add(json.File(path, asked))
+
 			var cfg cfgDoc
 
-			f.Load(&cfg)
-		}, foundation.WithDocumentConfig(json.File(path, asked)), foundation.WithArgs([]string{"--help"}), foundation.WithHelpOutput(&out))
+			f.Config().Load(&cfg)
+		}, foundation.WithArgs([]string{"--help"}), foundation.WithHelpOutput(&out))
 
 		assertExitCodes(t, exit)
 
@@ -686,7 +710,7 @@ func TestACandidateStartsNoWatch(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -694,7 +718,9 @@ func TestACandidateStartsNoWatch(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		assertExitCodes(t, exit)
 
@@ -717,6 +743,8 @@ func TestAShutdownWhileWatchingEndsCleanly(t *testing.T) {
 		dir := t.TempDir()
 
 		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Add(json.Dir(dir, asked), json.File(filepath.Join(dir, "a.json"), asked))
+
 			f.Run("later", func(f *foundation.F) {
 				f.Parallel()
 
@@ -724,7 +752,7 @@ func TestAShutdownWhileWatchingEndsCleanly(t *testing.T) {
 
 				f.Shutdown("done")
 			})
-		}, foundation.WithDocumentConfig(json.Dir(dir, asked), json.File(filepath.Join(dir, "a.json"), asked)))
+		})
 
 		assertExitCodes(t, exit)
 	})
@@ -745,7 +773,7 @@ func TestAnExplicitStackIsWatchedToo(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -753,7 +781,9 @@ func TestAnExplicitStackIsWatchedToo(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithConfigProviders(json.Raw([]byte(`{}`)), json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Set(json.Raw([]byte(`{}`)), json.File(path, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{":1", ":2"}) {
 			t.Fatalf("the instances read %v, want [:1 :2]", got)
@@ -774,7 +804,7 @@ func TestADocumentThatIsNotAFileDoesNotGetInTheWay(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -782,7 +812,9 @@ func TestADocumentThatIsNotAFileDoesNotGetInTheWay(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.Raw([]byte(`{"svc": {"addr": ":0"}}`)), json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.Raw([]byte(`{"svc": {"addr": ":0"}}`)), json.File(path, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{":1", ":2"}) {
 			t.Fatalf("the instances read %v, want [:1 :2]", got)
@@ -814,7 +846,7 @@ func (d restartDoc) RestartSources() []config.Source {
 
 // startup runs a program with the providers and says whether it started, how it
 // ended, and what was said when it didn't.
-func startup(t *testing.T, providers []config.DocumentLayer, opts ...foundation.Option) (started bool, codes []int, failure string, all []logged) {
+func startup(t *testing.T, providers []config.DocumentLayer, opts ...any) (started bool, codes []int, failure string, all []logged) {
 	t.Helper()
 
 	exit := installExit(t)
@@ -822,9 +854,14 @@ func startup(t *testing.T, providers []config.DocumentLayer, opts ...foundation.
 	recorder := foundationtest.NewLogRecorder()
 	recorder.Install(t)
 
-	foundation.Run("svc", func(f *foundation.F) {
+	var added []config.Provider
+	for _, p := range providers {
+		added = append(added, p)
+	}
+
+	runWith("svc", func(f *foundation.F) {
 		started = true
-	}, append([]foundation.Option{foundation.WithDocumentConfig(providers...)}, opts...)...)
+	}, append([]any{withAdded(added...)}, opts...)...)
 
 	all = loggedEntries(recorder)
 
@@ -863,7 +900,7 @@ func TestWhatAProviderSaysItReadsIsCheckedBeforeAnythingStarts(t *testing.T) {
 	}
 
 	for name, doc := range tests {
-		for mode, opts := range map[string][]foundation.Option{
+		for mode, opts := range map[string][]any{
 			"a run":     nil,
 			"a dry run": {foundation.WithDryRun(true)},
 		} {
@@ -878,7 +915,9 @@ func TestWhatAProviderSaysItReadsIsCheckedBeforeAnythingStarts(t *testing.T) {
 					t.Errorf("exit codes = %v, want [1]", codes)
 				}
 
-				if !strings.Contains(failure, "invalid configuration options") {
+				// The failure names the call and the position of the provider, and
+				// never what the provider said.
+				if !strings.Contains(failure, "Config().Add: provider 1") {
 					t.Errorf("the failure is %q", failure)
 				}
 
@@ -923,10 +962,12 @@ func TestTheMostSourcesThatCanBeWatchedIsAccepted(t *testing.T) {
 		started := false
 
 		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Add(restartDoc{sources: sources})
+
 			started = true
 
 			f.Shutdown("done")
-		}, foundation.WithDocumentConfig(restartDoc{sources: sources}))
+		})
 
 		if !started {
 			t.Error("the root function did not run")
@@ -956,7 +997,7 @@ func TestLoadRefusesAProviderThatAskedToRestartButIsNotInTheStack(t *testing.T) 
 	foundation.Run("svc", func(f *foundation.F) {
 		var cfg cfgDoc
 
-		f.Load(&cfg, json.File(path, asked))
+		f.Config().Load(&cfg, json.File(path, asked))
 
 		finished = true
 	})
@@ -1002,10 +1043,12 @@ func TestLoadAcceptsAProviderThatIsInTheStack(t *testing.T) {
 	p := json.File(path, asked)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&got, p)
+		f.Config().Add(p)
+
+		f.Config().Load(&got, p)
 
 		f.Shutdown("done")
-	}, foundation.WithDocumentConfig(p))
+	})
 
 	if got.Addr != ":1" {
 		t.Errorf("the provider was not read: %+v", got)
@@ -1024,7 +1067,7 @@ func TestLoadAcceptsAProviderThatDidNotAsk(t *testing.T) {
 	var got cfgDoc
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&got, json.File(path))
+		f.Config().Load(&got, json.File(path))
 	})
 
 	if got.Addr != ":1" {

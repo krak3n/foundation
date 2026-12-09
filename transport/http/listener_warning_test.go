@@ -56,7 +56,7 @@ func TestAConfiguredAddressBesideAListenerIsWarnedAbout(t *testing.T) {
 
 			var body string
 
-			foundation.Run("svc", func(f *foundation.F) {
+			runWith("svc", func(f *foundation.F) {
 				transporthttp.Server(f, hello, transporthttp.WithListener(ln))
 
 				if !f.DryRun() {
@@ -64,7 +64,7 @@ func TestAConfiguredAddressBesideAListenerIsWarnedAbout(t *testing.T) {
 				}
 
 				f.Shutdown("done")
-			}, opt, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+			}, opt, withProviders(env.New(env.WithMap(map[string]string{
 				"SVC_HTTP_SERVER_ADDR":  canary,
 				"SVC_HTTP_SERVER_BLOCK": "true",
 			}))))
@@ -126,10 +126,12 @@ func TestNoWarningWhenTheAddressIsNotIgnored(t *testing.T) {
 			ln := listenOn(t)
 
 			foundation.Run("svc", func(f *foundation.F) {
+				f.Config().Set(env.New(env.WithMap(vars(ln))))
+
 				transporthttp.Server(f, hello, transporthttp.WithListener(ln))
 
 				f.Shutdown("done")
-			}, foundation.WithConfigProviders(env.New(env.WithMap(vars(ln)))))
+			})
 
 			if codes := exit.Codes(); len(codes) != 0 {
 				t.Fatalf("exit codes = %v, want none", codes)
@@ -169,7 +171,7 @@ func TestServerWithConfigWarnsAboutAnAddressBesideAListener(t *testing.T) {
 			cfg.Addr = tt.addr(ln)
 			cfg.Block = true
 
-			foundation.Run("svc", func(f *foundation.F) {
+			runWith("svc", func(f *foundation.F) {
 				f.Run("http.server", func(f *foundation.F) {
 					transporthttp.ServerWithConfig(f, cfg, hello)
 				})
@@ -198,10 +200,10 @@ func TestHelpDoesNotWarnAboutAnIgnoredAddress(t *testing.T) {
 
 	ln := listenOn(t)
 
-	foundation.Run("svc", func(f *foundation.F) {
+	runWith("svc", func(f *foundation.F) {
 		transporthttp.Server(f, hello, transporthttp.WithListener(ln))
 	}, foundation.WithArgs([]string{"--help"}), foundation.WithHelpOutput(&bytes.Buffer{}),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "canary.internal:1"}))))
+		withProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "canary.internal:1"}))))
 
 	if codes := exit.Codes(); len(codes) != 0 {
 		t.Fatalf("exit codes = %v, want none", codes)

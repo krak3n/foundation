@@ -59,14 +59,14 @@ type (
 
 // loadStruct runs a program that loads T, and returns the exit codes and the
 // configuration problems it logged.
-func loadStruct[T any](t *testing.T, opts ...foundation.Option) ([]int, []logged) {
+func loadStruct[T any](t *testing.T, opts ...any) ([]int, []logged) {
 	t.Helper()
 
 	return loadDst(t, func() any { return new(T) }, opts...)
 }
 
 // loadDst is loadStruct for a struct made at run time.
-func loadDst(t *testing.T, dst func() any, opts ...foundation.Option) ([]int, []logged) {
+func loadDst(t *testing.T, dst func() any, opts ...any) ([]int, []logged) {
 	t.Helper()
 
 	exit := installExit(t)
@@ -74,8 +74,8 @@ func loadDst(t *testing.T, dst func() any, opts ...foundation.Option) ([]int, []
 	recorder := foundationtest.NewLogRecorder()
 	recorder.Install(t)
 
-	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(dst())
+	runWith("svc", func(f *foundation.F) {
+		f.Config().Load(dst())
 	}, opts...)
 
 	return exit.Codes(), problemsLogged(recorder)
@@ -95,31 +95,31 @@ func withTag(tag string) func() any {
 func TestARepeatedTagKeyIsAProblemWithTheField(t *testing.T) {
 	// Options are made for each run: a flags provider remembers the names it was
 	// given, so one shared by two runs would say its own flags clash.
-	envOnly := func() []foundation.Option {
-		return []foundation.Option{foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{})))}
+	envOnly := func() []any {
+		return []any{withProviders(env.New(env.WithMap(map[string]string{})))}
 	}
 
 	tests := map[string]struct {
-		run   func(t *testing.T, opts ...foundation.Option) ([]int, []logged)
-		opts  func() []foundation.Option
+		run   func(t *testing.T, opts ...any) ([]int, []logged)
+		opts  func() []any
 		field string
 		key   string
 	}{
 		"config, which also says required": {loadStruct[requiredTwice], envOnly, "Addr", "config"},
 		"config, which names the field":    {loadStruct[nameTwice], envOnly, "Addr", "config"},
 		"env":                              {loadStruct[envTwice], envOnly, "Addr", "env"},
-		"flag": {loadStruct[flagTwice], func() []foundation.Option {
-			return []foundation.Option{foundation.WithConfigProviders(flags.New(flags.WithArgs([]string{})))}
+		"flag": {loadStruct[flagTwice], func() []any {
+			return []any{withProviders(), foundation.WithArgs([]string{})}
 		}, "Addr", "flag"},
-		"json": {loadStruct[jsonTwice], func() []foundation.Option {
-			return []foundation.Option{foundation.WithConfigProviders(json.Raw([]byte(`{}`)))}
+		"json": {loadStruct[jsonTwice], func() []any {
+			return []any{withProviders(json.Raw([]byte(`{}`)))}
 		}, "Addr", "json"},
 		"config in a nested struct":    {loadStruct[nestedTwice], envOnly, "CertFile", "config"},
 		"config in an embedded struct": {loadStruct[embeddedTwice], envOnly, "Addr", "config"},
 	}
 
 	for name, tt := range tests {
-		for mode, extra := range map[string][]foundation.Option{
+		for mode, extra := range map[string][]any{
 			"a run":     nil,
 			"a dry run": {foundation.WithDryRun(true)},
 		} {
@@ -158,7 +158,7 @@ func TestTheProblemWithARepeatedKeyHasNoValueInIt(t *testing.T) {
 	}
 
 	_, problems := loadStruct[secretTags](t,
-		foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{}))))
+		withProviders(env.New(env.WithMap(map[string]string{}))))
 
 	if len(problems) == 0 {
 		t.Fatal("no problem was reported")
@@ -179,7 +179,7 @@ func TestATagThatCannotBeReadToTheEndIsAProblemWithTheField(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			codes, problems := loadDst(t, withTag(tag),
-				foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{}))))
+				withProviders(env.New(env.WithMap(map[string]string{}))))
 
 			assertExitCodesEqual(t, codes, 1)
 
@@ -248,20 +248,20 @@ func TestTagsThatAreFineAreStillFine(t *testing.T) {
 	vars := env.New(env.WithMap(map[string]string{"SVC_ADDR": ":9"}))
 
 	t.Run("a tag that is cut off, with nothing of ours in it", func(t *testing.T) {
-		codes, problems := loadDst(t, withTag(`config:"addr" validate:"x`), foundation.WithConfigProviders(vars))
+		codes, problems := loadDst(t, withTag(`config:"addr" validate:"x`), withProviders(vars))
 
 		if len(codes) != 0 || len(problems) != 0 {
 			t.Errorf("exit codes %v, problems %v: want none", codes, problems)
 		}
 	})
 
-	for name, run := range map[string]func(*testing.T, ...foundation.Option) ([]int, []logged){
+	for name, run := range map[string]func(*testing.T, ...any) ([]int, []logged){
 		"the usual required tag":          loadStruct[required],
 		"a repeated key that is not ours": loadStruct[unrelatedTwice],
 		"one of each key":                 loadStruct[manyKeys],
 	} {
 		t.Run(name, func(t *testing.T) {
-			codes, problems := run(t, foundation.WithConfigProviders(vars))
+			codes, problems := run(t, withProviders(vars))
 
 			if len(codes) != 0 || len(problems) != 0 {
 				t.Errorf("exit codes %v, problems %v: want none", codes, problems)

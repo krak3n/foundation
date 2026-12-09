@@ -162,19 +162,6 @@ func TestAddWithinALayerTheLaterWins(t *testing.T) {
 	}
 }
 
-func TestAddGoesAfterWhatTheRunOptionsPutInTheLayer(t *testing.T) {
-	rec := &recorder{}
-
-	runConfig(t, func(f *foundation.F) {
-		f.Config().Add(remoteP("added", rec))
-		f.Config().Load(&layered{})
-	}, foundation.WithRemoteConfig(remoteP("option", rec))).ok(t)
-
-	if got, want := rec.only("load:"), []string{"option", "added"}; !slices.Equal(got, want) {
-		t.Errorf("order = %v, want %v", got, want)
-	}
-}
-
 func TestAddedProvidersAreReadByEveryFunction(t *testing.T) {
 	rec := &recorder{}
 
@@ -281,7 +268,7 @@ func TestSetReplacesTheListInTheOrderGiven(t *testing.T) {
 			config.ProviderFunc(func([]string, any) error { rec.add("load:third"); return nil }),
 		)
 		f.Config().Load(&cfg)
-	}, foundation.WithRemoteConfig(remoteP("option", rec))).ok(t)
+	}).ok(t)
 
 	if got, want := rec.only("load:"), []string{"first", "second", "third"}; !slices.Equal(got, want) {
 		t.Errorf("loaded %v, want %v", got, want)
@@ -289,19 +276,6 @@ func TestSetReplacesTheListInTheOrderGiven(t *testing.T) {
 
 	if cfg.A != "second" || cfg.B != "" {
 		t.Errorf("cfg = %+v, want A from second and nothing from the environment", cfg)
-	}
-}
-
-func TestSetOverridesWithConfigProviders(t *testing.T) {
-	rec := &recorder{}
-
-	runConfig(t, func(f *foundation.F) {
-		f.Config().Set(remoteP("set", rec))
-		f.Config().Load(&layered{})
-	}, foundation.WithConfigProviders(remoteP("option", rec))).ok(t)
-
-	if got := rec.only("load:"); !slices.Equal(got, []string{"set"}) {
-		t.Errorf("loaded %v, want [set]", got)
 	}
 }
 
@@ -425,11 +399,6 @@ func TestAMistakeInAddOrSetStopsTheProgram(t *testing.T) {
 			f.Config().Set(remoteP("one", rec))
 			f.Config().Set(remoteP("two", rec))
 		}},
-		{
-			name: "add with WithConfigProviders", want: []string{"Add", "WithConfigProviders"},
-			opts: []foundation.Option{foundation.WithConfigProviders()},
-			call: func(f *foundation.F, rec *recorder) { f.Config().Add(remoteP("one", rec)) },
-		},
 	}
 
 	for _, tc := range cases {

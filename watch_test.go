@@ -905,7 +905,7 @@ func TestAProgramThatRestartsWhenItsConfigurationFileChanges(t *testing.T) {
 		app := func(f *foundation.F) {
 			var cfg appConfig
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			f.Watch(watch.Files([]string{path}))
 
@@ -920,7 +920,7 @@ func TestAProgramThatRestartsWhenItsConfigurationFileChanges(t *testing.T) {
 
 		p.onCandidate = func(f *foundation.F, k int) { app(f) }
 
-		foundation.Run("svc", p.fn(func(f *foundation.F, n int) {
+		foundation.Run("svc", configured(p.fn(func(f *foundation.F, n int) {
 			app(f)
 
 			if n > 1 {
@@ -947,11 +947,10 @@ func TestAProgramThatRestartsWhenItsConfigurationFileChanges(t *testing.T) {
 			})
 
 			until(f)
-		}),
-			foundation.WithDocumentConfig(json.File(path)),
-			foundation.WithStrictConfig(),
-			quick(foundation.RestartPolicy{}),
-		)
+		}), func(c *foundation.Config) {
+			c.Strict()
+			c.Add(json.File(path))
+		}), quick(foundation.RestartPolicy{}))
 
 		wg.Wait()
 

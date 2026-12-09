@@ -43,10 +43,12 @@ func TestAMissingAddressIsFoundByADryRunAndARealRunButNotByHelp(t *testing.T) {
 			recorder.Install(t)
 
 			foundation.Run("svc", func(f *foundation.F) {
+				f.Config().Set(env.New(env.WithMap(nil)))
+
 				transporthttp.Server(f, hello)
 
 				f.Shutdown("done")
-			}, tt.opt, foundation.WithHelpOutput(io.Discard), foundation.WithConfigProviders(env.New(env.WithMap(nil))))
+			}, tt.opt, foundation.WithHelpOutput(io.Discard))
 
 			if !tt.fails {
 				if codes := exit.Codes(); len(codes) != 0 {
@@ -84,16 +86,16 @@ func TestAMissingAddressIsFoundByADryRunAndARealRunButNotByHelp(t *testing.T) {
 
 // The address can come from any layer, and a dry run with one passes.
 func TestAnAddressFromConfigurationSatisfiesTheServer(t *testing.T) {
-	for name, opts := range map[string][]foundation.Option{
-		"the environment": {foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "127.0.0.1:0"})))},
-		"a flag":          {foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))), foundation.WithArgs([]string{"--http", "--server", "--addr", "127.0.0.1:0"})},
-		"a dry run":       {foundation.WithDryRun(true), foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "127.0.0.1:0"})))},
+	for name, opts := range map[string][]any{
+		"the environment": {withProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "127.0.0.1:0"})))},
+		"a flag":          {withProviders(env.New(env.WithMap(nil))), foundation.WithArgs([]string{"--http", "--server", "--addr", "127.0.0.1:0"})},
+		"a dry run":       {foundation.WithDryRun(true), withProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "127.0.0.1:0"})))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exit := foundationtest.NewExitRecorder()
 			exit.Install(t)
 
-			foundation.Run("svc", func(f *foundation.F) {
+			runWith("svc", func(f *foundation.F) {
 				transporthttp.Server(f, hello)
 
 				f.Shutdown("done")
@@ -117,6 +119,11 @@ func TestAnAddressWithPortZeroListensOnARandomPortOfThatHost(t *testing.T) {
 	var addr string
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(map[string]string{
+			"SVC_HTTP_SERVER_ADDR":  "127.0.0.1:0",
+			"SVC_HTTP_SERVER_BLOCK": "true",
+		})))
+
 		transporthttp.Server(f, hello)
 
 		for _, e := range entriesNamed(recorder, "serving http server") {
@@ -130,10 +137,7 @@ func TestAnAddressWithPortZeroListensOnARandomPortOfThatHost(t *testing.T) {
 		}
 
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
-		"SVC_HTTP_SERVER_ADDR":  "127.0.0.1:0",
-		"SVC_HTTP_SERVER_BLOCK": "true",
-	}))))
+	})
 
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil || host != "127.0.0.1" || port == "0" || port == "" {
@@ -161,7 +165,7 @@ func TestAListenerNeedsNoAddress(t *testing.T) {
 
 			var body string
 
-			foundation.Run("svc", func(f *foundation.F) {
+			runWith("svc", func(f *foundation.F) {
 				transporthttp.Server(f, hello, transporthttp.WithListener(ln))
 
 				if !f.DryRun() {
@@ -169,7 +173,7 @@ func TestAListenerNeedsNoAddress(t *testing.T) {
 				}
 
 				f.Shutdown("done")
-			}, opt, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_BLOCK": "true"}))))
+			}, opt, withProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_BLOCK": "true"}))))
 
 			if codes := exit.Codes(); len(codes) != 0 {
 				t.Fatalf("exit codes = %v, want none", codes)
@@ -191,7 +195,7 @@ func TestAHandBuiltConfigWithNoAddressStillFails(t *testing.T) {
 	recorder := foundationtest.NewLogRecorder()
 	recorder.Install(t)
 
-	foundation.Run("svc", func(f *foundation.F) {
+	runWith("svc", func(f *foundation.F) {
 		f.Run("http.server", func(f *foundation.F) {
 			transporthttp.ServerWithConfig(f, transporthttp.DefaultServerConfig(), hello)
 		})
@@ -242,12 +246,14 @@ func TestAConfiguredAddressDoesNotReplaceAListener(t *testing.T) {
 	var body string
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": other, "SVC_HTTP_SERVER_BLOCK": "true"})))
+
 		transporthttp.Server(f, hello, transporthttp.WithListener(ln))
 
 		body = get(t, ln.Addr().String())
 
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": other, "SVC_HTTP_SERVER_BLOCK": "true"}))))
+	})
 
 	if body != "hello" {
 		t.Fatalf("body = %q", body)
@@ -310,7 +316,7 @@ func TestAListenerWithAnAddressThatHasNoTextNeedsNoAddress(t *testing.T) {
 
 			var body string
 
-			foundation.Run("svc", func(f *foundation.F) {
+			runWith("svc", func(f *foundation.F) {
 				// So that a server that fails can't leave the run waiting.
 				time.AfterFunc(2*time.Second, func() { f.Shutdown("watchdog") })
 
@@ -325,7 +331,7 @@ func TestAListenerWithAnAddressThatHasNoTextNeedsNoAddress(t *testing.T) {
 				}
 
 				f.Shutdown("done")
-			}, opt, foundation.WithConfigProviders(env.New(env.WithMap(nil))))
+			}, opt, withProviders(env.New(env.WithMap(nil))))
 
 			if codes := exit.Codes(); len(codes) != 0 {
 				t.Fatalf("exit codes = %v, want none", codes)
@@ -361,10 +367,12 @@ func TestATypedNilListenerIsNoListener(t *testing.T) {
 	var ln *net.TCPListener
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(nil)))
+
 		transporthttp.Server(f, hello, transporthttp.WithListener(ln))
 
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders(env.New(env.WithMap(nil))))
+	})
 
 	if codes := exit.Codes(); !slices.Equal(codes, []int{1}) {
 		t.Fatalf("exit codes = %v, want [1]", codes)
@@ -396,10 +404,10 @@ func TestATypedNilListenerIsNoListener(t *testing.T) {
 // An empty address is not a way to turn the requirement off: it is as missing
 // as no variable, whichever layer says it.
 func TestAnEmptyAddressIsMissing(t *testing.T) {
-	for name, opts := range map[string][]foundation.Option{
-		"the environment": {foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": ""})))},
-		"a flag":          {foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))), foundation.WithArgs([]string{"--http", "--server", "--addr", ""})},
-		"a dry run":       {foundation.WithDryRun(true), foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": ""})))},
+	for name, opts := range map[string][]any{
+		"the environment": {withProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": ""})))},
+		"a flag":          {withProviders(env.New(env.WithMap(nil))), foundation.WithArgs([]string{"--http", "--server", "--addr", ""})},
+		"a dry run":       {foundation.WithDryRun(true), withProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": ""})))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exit := foundationtest.NewExitRecorder()
@@ -408,7 +416,7 @@ func TestAnEmptyAddressIsMissing(t *testing.T) {
 			recorder := foundationtest.NewLogRecorder()
 			recorder.Install(t)
 
-			foundation.Run("svc", func(f *foundation.F) {
+			runWith("svc", func(f *foundation.F) {
 				transporthttp.Server(f, hello)
 
 				f.Shutdown("done")

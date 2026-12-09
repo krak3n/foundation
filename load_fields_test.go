@@ -97,7 +97,7 @@ func TestLoadDoesNotExpandDefaults(t *testing.T) {
 	// Including when there are no providers at all.
 	dst = dsnConfig{DSN: "${DEFAULT_IS_LITERAL}"}
 
-	loadWith(t, &dst, nil, foundation.WithConfigProviders(), lookupEnvOf(map[string]string{"DEFAULT_IS_LITERAL": "expanded"}))
+	loadWith(t, &dst, nil, withProviders(), lookupEnvOf(map[string]string{"DEFAULT_IS_LITERAL": "expanded"}))
 
 	if dst.DSN != "${DEFAULT_IS_LITERAL}" {
 		t.Fatalf("DSN = %q", dst.DSN)
@@ -120,10 +120,10 @@ func TestLoadDoesNotExpandAValueAgainOnASecondLoad(t *testing.T) {
 	})
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "${HOLDER}", "raw": "$${SECRET}"}}`)))
+		f.Config().Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "${HOLDER}", "raw": "$${SECRET}"}}`)))
 
 		// A second Load, with nothing for these fields.
-		f.Load(&dst, envOf(nil))
+		f.Config().Load(&dst, envOf(nil))
 	}, lookup)
 
 	if dst.DSN != "${SECRET}" {
@@ -158,8 +158,8 @@ func TestLoadExpandsAgainWhenAProviderSuppliesTheValueAgain(t *testing.T) {
 	lookup := lookupEnvOf(map[string]string{"A": "1"})
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "x${A}"}}`)))
-		f.Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "y${A}"}}`)))
+		f.Config().Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "x${A}"}}`)))
+		f.Config().Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "y${A}"}}`)))
 	}, lookup)
 
 	if dst.DSN != "y1" {
@@ -326,7 +326,7 @@ func TestNoLogLineContainsAnExpandedValue(t *testing.T) {
 	var dst dsnConfig
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "u:${DB_PASSWORD}@${DB_HOST}", "addr": "${NOPE}"}}`)))
+		f.Config().Load(&dst, json.Raw([]byte(`{"svc": {"dsn": "u:${DB_PASSWORD}@${DB_HOST}", "addr": "${NOPE}"}}`)))
 	}, lookupEnvOf(map[string]string{"DB_PASSWORD": "hunter2", "DB_HOST": "db.internal"}))
 
 	if len(recorder.Entries()) == 0 {
@@ -413,7 +413,7 @@ type loadResult struct {
 
 // loadWith runs a root function that calls Load with the providers given, and
 // reports what came of it. Options go to Run.
-func loadWith(t *testing.T, dst any, providers []config.Provider, opts ...foundation.Option) loadResult {
+func loadWith(t *testing.T, dst any, providers []config.Provider, opts ...any) loadResult {
 	t.Helper()
 
 	exit := installExit(t)
@@ -423,8 +423,8 @@ func loadWith(t *testing.T, dst any, providers []config.Provider, opts ...founda
 
 	var res loadResult
 
-	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(dst, providers...)
+	runWith("svc", func(f *foundation.F) {
+		f.Config().Load(dst, providers...)
 
 		res.finished = true
 	}, opts...)
@@ -645,7 +645,7 @@ func TestLoadRequiredIsStillCheckedWithNoProviders(t *testing.T) {
 	}
 
 	// With loading switched off a default is the only way to satisfy it.
-	res := loadWith(t, &cfg{Name: "svc"}, nil, foundation.WithConfigProviders())
+	res := loadWith(t, &cfg{Name: "svc"}, nil, withProviders())
 
 	if want := []string{"Addr"}; !slices.Equal(fieldsOf(res.problems), want) {
 		t.Fatalf("fields = %v, want %v", fieldsOf(res.problems), want)
@@ -658,7 +658,7 @@ func TestLoadRequiredAppliesToTheProvidersGivenToLoad(t *testing.T) {
 	}
 
 	// The root's providers don't matter when Load is given its own.
-	res := loadWith(t, &cfg{}, []config.Provider{envOf(map[string]string{"SVC_ADDR": ":1"})}, foundation.WithConfigProviders())
+	res := loadWith(t, &cfg{}, []config.Provider{envOf(map[string]string{"SVC_ADDR": ":1"})}, withProviders())
 
 	if !res.finished || len(res.problems) != 0 {
 		t.Fatalf("expected a clean load, got %+v", res)
@@ -729,7 +729,7 @@ func TestLoadRequiredNamesKeysFromTheDefaultProviders(t *testing.T) {
 	}
 
 	// A file the program names is listed too, before the environment.
-	res = loadWith(t, &cfg{}, nil, foundation.WithDocumentConfig(json.File("config.json")))
+	res = loadWith(t, &cfg{}, nil, withAdded(json.File("config.json")))
 
 	if len(res.problems) != 1 || res.problems[0].attrs["key"] != "svc.addr, SVC_ADDR" {
 		t.Fatalf("unexpected problems: %+v", res.problems)
@@ -986,8 +986,8 @@ func TestLoadValidatesOnEveryCall(t *testing.T) {
 	provider := envOf(map[string]string{"SVC_ADDR": ":1"})
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(c, provider)
-		f.Load(c, provider)
+		f.Config().Load(c, provider)
+		f.Config().Load(c, provider)
 	})
 
 	if *calls != 2 {
@@ -996,7 +996,7 @@ func TestLoadValidatesOnEveryCall(t *testing.T) {
 }
 
 func TestLoadValidatesWithNoProviders(t *testing.T) {
-	res := loadWith(t, &valueValidated{}, nil, foundation.WithConfigProviders())
+	res := loadWith(t, &valueValidated{}, nil, withProviders())
 
 	if res.finished || len(res.problems) != 1 || res.problems[0].attrs["err"] != "addr is empty" {
 		t.Fatalf("unexpected result: %+v", res)

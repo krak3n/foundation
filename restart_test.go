@@ -732,12 +732,17 @@ func TestARestartReadsConfigurationAgain(t *testing.T) {
 			seen []string
 		)
 
-		foundation.Run("svc", p.fn(func(f *foundation.F, n int) {
+		// One provider for every instance, as a program that makes it outside the
+		// root function has: the candidate does not load, and strict mode finds the
+		// key unread only if nothing has read it through this provider.
+		file := json.File(path)
+
+		foundation.Run("svc", configured(p.fn(func(f *foundation.F, n int) {
 			var cfg struct {
 				Addr string `config:"addr"`
 			}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			seen = append(seen, cfg.Addr)
 
@@ -750,10 +755,10 @@ func TestARestartReadsConfigurationAgain(t *testing.T) {
 			}
 
 			f.Shutdown("done")
-		}),
-			foundation.WithDocumentConfig(json.File(path)),
-			foundation.WithStrictConfig(),
-		)
+		}), func(c *foundation.Config) {
+			c.Strict()
+			c.Add(file)
+		}))
 
 		if len(seen) != 2 || seen[0] != ":1111" || seen[1] != ":2222" {
 			t.Fatalf("the instances read %v, want [:1111 :2222]", seen)
@@ -780,7 +785,7 @@ func TestTheEnvironmentCannotRestartTheProgram(t *testing.T) {
 				Addr string `config:"addr"`
 			}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 		}))
 
 		if got := p.instances(); got != 1 {
@@ -1130,11 +1135,13 @@ func TestTheCauseOfABadEditIsThatTheConfigurationIsInvalid(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			time.Sleep(20 * time.Second)
 
 			f.Shutdown("done")
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.FileFromEnv("SVC_CONFIG", asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.FileFromEnv("SVC_CONFIG", asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		rejected := entriesNamed(recorder, "restart rejected")
 		if len(rejected) != 1 {
@@ -1183,12 +1190,14 @@ func TestOneBadEditIsOneCandidateAndOneRejection(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			// Long enough for any second attempt to have happened.
 			time.Sleep(time.Minute)
 
 			f.Shutdown("done")
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(path, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := len(entriesNamed(recorder, "restart rejected")); got != 1 {
 			t.Errorf("%d rejections, want 1", got)

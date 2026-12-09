@@ -54,10 +54,13 @@ func TestStrictConfigFailsOnAVariableNothingAskedFor(t *testing.T) {
 	var loaded bool
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictConfig{})
+		f.Config().Strict()
+		f.Config().Set(env.New(env.WithMap(vars)))
+
+		f.Config().Load(&strictConfig{})
 
 		loaded = true
-	}, foundation.WithConfigProviders(env.New(env.WithMap(vars))), foundation.WithStrictConfig())
+	})
 
 	if !loaded {
 		t.Fatal("expected the root function to complete before the check")
@@ -99,8 +102,10 @@ func TestStrictConfigIsOptIn(t *testing.T) {
 	exit := installExit(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictConfig{})
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_ADRR": ":9"}))))
+		f.Config().Set(env.New(env.WithMap(map[string]string{"SVC_ADRR": ":9"})))
+
+		f.Config().Load(&strictConfig{})
+	})
 
 	assertExitCodes(t, exit)
 }
@@ -112,8 +117,11 @@ func TestStrictConfigPassesWhenEverythingWasAskedFor(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictConfig{})
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_ADDR": ":8080", "SVC_NAME": "x"}))), foundation.WithStrictConfig())
+		f.Config().Strict()
+		f.Config().Set(env.New(env.WithMap(map[string]string{"SVC_ADDR": ":8080", "SVC_NAME": "x"})))
+
+		f.Config().Load(&strictConfig{})
+	})
 
 	assertExitCodes(t, exit)
 
@@ -129,12 +137,15 @@ func TestStrictConfigCountsWhatTheWholeTreeAskedFor(t *testing.T) {
 		exit := installExit(t)
 
 		foundation.Run("svc", func(f *foundation.F) {
-			f.Load(&strictConfig{})
+			f.Config().Strict()
+			f.Config().Set(env.New(env.WithMap(vars)))
+
+			f.Config().Load(&strictConfig{})
 
 			f.Run("http", func(f *foundation.F) {
-				f.Load(&strictConfig{})
+				f.Config().Load(&strictConfig{})
 			})
-		}, foundation.WithConfigProviders(env.New(env.WithMap(vars))), foundation.WithStrictConfig())
+		})
 
 		assertExitCodes(t, exit)
 	})
@@ -143,16 +154,19 @@ func TestStrictConfigCountsWhatTheWholeTreeAskedFor(t *testing.T) {
 		exit := installExit(t)
 
 		foundation.Run("svc", func(f *foundation.F) {
-			f.Load(&strictConfig{})
+			f.Config().Strict()
+			f.Config().Set(env.New(env.WithMap(vars)))
+
+			f.Config().Load(&strictConfig{})
 
 			f.Run("http", func(f *foundation.F) {
-				f.Load(&strictConfig{})
+				f.Config().Load(&strictConfig{})
 
 				// Components load before releasing their parent, so by the time the
 				// root function returns they have all asked.
 				f.Parallel()
 			})
-		}, foundation.WithConfigProviders(env.New(env.WithMap(vars))), foundation.WithStrictConfig())
+		})
 
 		assertExitCodes(t, exit)
 	})
@@ -161,10 +175,13 @@ func TestStrictConfigCountsWhatTheWholeTreeAskedFor(t *testing.T) {
 		exit := installExit(t)
 
 		foundation.Run("svc", func(f *foundation.F) {
-			f.Load(&strictConfig{})
+			f.Config().Strict()
+			f.Config().Set(env.New(env.WithMap(vars)))
+
+			f.Config().Load(&strictConfig{})
 
 			f.Run("http", func(f *foundation.F) {})
-		}, foundation.WithConfigProviders(env.New(env.WithMap(vars))), foundation.WithStrictConfig())
+		})
 
 		assertExitCodes(t, exit, 1)
 	})
@@ -186,12 +203,15 @@ func TestStrictConfigCheckRunsOnceAfterTheRootFunctionReturns(t *testing.T) {
 	}}
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Set(checker, checker)
+
 		f.Run("child", func(f *foundation.F) {
 			ev.add("child")
 		})
 
 		ev.add("root returns")
-	}, foundation.WithConfigProviders(checker, checker), foundation.WithStrictConfig())
+	})
 
 	// Once per provider, never before the tree has been set up, and given the
 	// path of the root.
@@ -210,8 +230,11 @@ func TestStrictConfigSkipsProvidersThatCannotCheck(t *testing.T) {
 	plain := config.ProviderFunc(func([]string, any) error { return nil })
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictConfig{})
-	}, foundation.WithConfigProviders(plain, env.New(env.WithMap(nil))), foundation.WithStrictConfig())
+		f.Config().Strict()
+		f.Config().Set(plain, env.New(env.WithMap(nil)))
+
+		f.Config().Load(&strictConfig{})
+	})
 
 	assertExitCodes(t, exit)
 }
@@ -231,7 +254,11 @@ func TestStrictConfigReportsEveryProvidersProblems(t *testing.T) {
 
 	second := testChecker{check: func([]string) error { return errors.New("could not list the environment") }}
 
-	foundation.Run("svc", func(f *foundation.F) {}, foundation.WithConfigProviders(first, second), foundation.WithStrictConfig())
+	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Set(first, second)
+
+	})
 
 	assertExitCodes(t, exit, 1)
 
@@ -257,10 +284,13 @@ func TestStrictConfigIsSkippedOnceTheRunIsFailing(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Set(env.New(env.WithMap(map[string]string{"SVC_ADRR": ":9"})))
+
 		f.Run("breaks", func(f *foundation.F) {
 			f.Fail(errors.New("boom"))
 		})
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_ADRR": ":9"}))), foundation.WithStrictConfig())
+	})
 
 	assertExitCodes(t, exit, 1)
 
@@ -273,13 +303,16 @@ func TestStrictConfigIsSkippedWhenShuttingDownIntentionally(t *testing.T) {
 	exit := installExit(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Set(env.New(env.WithMap(map[string]string{"SVC_ADRR": ":9"})))
+
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_ADRR": ":9"}))), foundation.WithStrictConfig())
+	})
 
 	assertExitCodes(t, exit)
 }
 
-// With no WithConfigProviders the defaults apply, and they can check too.
+// With no Set the defaults apply, and they can check too.
 func TestStrictConfigChecksTheDefaultProviders(t *testing.T) {
 	inTempDir(t)
 
@@ -288,8 +321,10 @@ func TestStrictConfigChecksTheDefaultProviders(t *testing.T) {
 	exit := installExit(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictConfig{})
-	}, foundation.WithStrictConfig())
+		f.Config().Strict()
+
+		f.Config().Load(&strictConfig{})
+	})
 
 	assertExitCodes(t, exit, 1)
 }
@@ -312,8 +347,11 @@ func TestStrictConfigFlagsATypoInANamedConfigFile(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictBoth{})
-	}, foundation.WithStrictConfig(), foundation.WithDocumentConfig(json.File("config.json")))
+		f.Config().Strict()
+		f.Config().Add(json.File("config.json"))
+
+		f.Config().Load(&strictBoth{})
+	})
 
 	assertExitCodes(t, exit, 1)
 
@@ -344,8 +382,11 @@ func TestStrictConfigPassesACleanOrAbsentConfigFile(t *testing.T) {
 		exit := installExit(t)
 
 		foundation.Run("svc", func(f *foundation.F) {
-			f.Load(&strictBoth{})
-		}, foundation.WithStrictConfig(), foundation.WithDocumentConfig(json.File("config.json")))
+			f.Config().Strict()
+			f.Config().Add(json.File("config.json"))
+
+			f.Config().Load(&strictBoth{})
+		})
 
 		assertExitCodes(t, exit)
 	})
@@ -356,8 +397,10 @@ func TestStrictConfigPassesACleanOrAbsentConfigFile(t *testing.T) {
 		exit := installExit(t)
 
 		foundation.Run("svc", func(f *foundation.F) {
-			f.Load(&strictBoth{})
-		}, foundation.WithStrictConfig())
+			f.Config().Strict()
+
+			f.Config().Load(&strictBoth{})
+		})
 
 		assertExitCodes(t, exit)
 	})
@@ -370,11 +413,11 @@ func TestStrictConfigReportsTypesInEveryProvider(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictBoth{})
-	}, foundation.WithConfigProviders(
-		json.Raw([]byte(`{"svc": {"adrr": 1}}`)),
-		env.New(env.WithMap(map[string]string{"SVC_NAMEE": "x"})),
-	), foundation.WithStrictConfig())
+		f.Config().Strict()
+		f.Config().Set(json.Raw([]byte(`{"svc": {"adrr": 1}}`)), env.New(env.WithMap(map[string]string{"SVC_NAMEE": "x"})))
+
+		f.Config().Load(&strictBoth{})
+	})
 
 	assertExitCodes(t, exit, 1)
 
@@ -396,12 +439,15 @@ func TestStrictConfigCountsTheJSONKeysTheWholeTreeAskedFor(t *testing.T) {
 	doc := json.Raw([]byte(`{"svc": {"name": "x", "http": {"addr": ":1"}}}`))
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictBoth{})
+		f.Config().Strict()
+		f.Config().Set(doc)
+
+		f.Config().Load(&strictBoth{})
 
 		f.Run("http", func(f *foundation.F) {
-			f.Load(&strictBoth{})
+			f.Config().Load(&strictBoth{})
 		})
-	}, foundation.WithConfigProviders(doc), foundation.WithStrictConfig())
+	})
 
 	assertExitCodes(t, exit)
 }
@@ -415,7 +461,7 @@ type ignoreConfig struct {
 // strictRun runs a service named svc, loading strictConfig, with strict mode and
 // the given options, on a made up environment and JSON document. It returns the
 // exit codes and what was logged.
-func strictRun(t *testing.T, vars map[string]string, doc string, opts ...foundation.Option) ([]int, *foundationtest.LogRecorder, bool) {
+func strictRun(t *testing.T, vars map[string]string, doc string, opts ...any) ([]int, *foundationtest.LogRecorder, bool) {
 	t.Helper()
 
 	exit := installExit(t)
@@ -430,15 +476,15 @@ func strictRun(t *testing.T, vars map[string]string, doc string, opts ...foundat
 
 	var ran bool
 
-	opts = append([]foundation.Option{foundation.WithConfigProviders(providers...)}, opts...)
+	opts = append([]any{withProviders(providers...)}, opts...)
 
-	foundation.Run("svc", func(f *foundation.F) {
+	runWith("svc", func(f *foundation.F) {
 		ran = true
 
-		f.Load(&ignoreConfig{})
+		f.Config().Load(&ignoreConfig{})
 
 		f.Run("http", func(f *foundation.F) {
-			f.Load(&ignoreConfig{})
+			f.Config().Load(&ignoreConfig{})
 		})
 	}, opts...)
 
@@ -459,7 +505,7 @@ func TestStrictIgnoreSkipsUnknownVariablesThatMatch(t *testing.T) {
 	codes, recorder, _ := strictRun(t,
 		map[string]string{"SVC_NAME": "x", "SVC_LEGACY_FLAG": "1", "SVC_LEGACY_MODE": "2"},
 		"",
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore("SVC_LEGACY_*"),
+		withStrict(), withStrictIgnore("SVC_LEGACY_*"),
 	)
 
 	if len(codes) != 0 {
@@ -476,7 +522,7 @@ func TestStrictIgnoreStillReportsWhatDoesNotMatch(t *testing.T) {
 	codes, recorder, _ := strictRun(t,
 		map[string]string{"SVC_NAME": "x", "SVC_LEGACY_FLAG": "1", "SVC_ADRR": ":9"},
 		"",
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore("SVC_LEGACY_*"),
+		withStrict(), withStrictIgnore("SVC_LEGACY_*"),
 	)
 
 	if len(codes) != 1 || codes[0] != 1 {
@@ -497,7 +543,7 @@ func TestStrictIgnoreSkipsCommentsInJSON(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			codes, recorder, _ := strictRun(t, nil, doc,
-				foundation.WithStrictConfig(), foundation.WithStrictIgnore(patterns...),
+				withStrict(), withStrictIgnore(patterns...),
 			)
 
 			if len(codes) != 0 {
@@ -510,7 +556,7 @@ func TestStrictIgnoreSkipsCommentsInJSON(t *testing.T) {
 func TestStrictIgnoreOfAJSONObjectCoversEverythingInside(t *testing.T) {
 	doc := `{"svc": {"name": "x", "legacy": {"a": 1, "b": {"c": 2}}}}`
 
-	codes, _, _ := strictRun(t, nil, doc, foundation.WithStrictConfig(), foundation.WithStrictIgnore("svc.legacy"))
+	codes, _, _ := strictRun(t, nil, doc, withStrict(), withStrictIgnore("svc.legacy"))
 
 	if len(codes) != 0 {
 		t.Fatalf("exit codes = %v, want none", codes)
@@ -521,7 +567,7 @@ func TestStrictIgnoreOfAJSONObjectCoversEverythingInside(t *testing.T) {
 func TestStrictIgnoreOfCommentsDoesNotHideATypoInJSON(t *testing.T) {
 	doc := `{"svc": {"adrr": ":9", "_comment": "x"}}`
 
-	codes, recorder, _ := strictRun(t, nil, doc, foundation.WithStrictConfig(), foundation.WithStrictIgnore("*._comment"))
+	codes, recorder, _ := strictRun(t, nil, doc, withStrict(), withStrictIgnore("*._comment"))
 
 	if len(codes) != 1 {
 		t.Fatalf("exit codes = %v, want [1]", codes)
@@ -538,7 +584,7 @@ func TestStrictIgnorePatternsDoNotCrossOverBetweenProviders(t *testing.T) {
 	codes, recorder, _ := strictRun(t,
 		map[string]string{"SVC_NAME": "x", "SVC_OLD": "1"},
 		`{"svc": {"old": 1}}`,
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore("svc.old"),
+		withStrict(), withStrictIgnore("svc.old"),
 	)
 
 	if len(codes) != 1 {
@@ -553,7 +599,7 @@ func TestStrictIgnorePatternsDoNotCrossOverBetweenProviders(t *testing.T) {
 // Case is significant: a miss reports more, never less.
 func TestStrictIgnoreIsCaseSensitive(t *testing.T) {
 	codes, _, _ := strictRun(t, nil, `{"svc": {"_comment": "x"}}`,
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore("svc._COMMENT"),
+		withStrict(), withStrictIgnore("svc._COMMENT"),
 	)
 
 	if len(codes) != 1 {
@@ -577,11 +623,11 @@ func TestStrictIgnoreOnlyHidesUnknownKeys(t *testing.T) {
 		)
 	}}
 
-	foundation.Run("svc", func(f *foundation.F) {},
-		foundation.WithConfigProviders(checker),
-		foundation.WithStrictConfig(),
-		foundation.WithStrictIgnore("SVC_*"),
-	)
+	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict("SVC_*")
+		f.Config().Set(checker)
+
+	})
 
 	if len(exit.Codes()) != 1 {
 		t.Fatalf("exit codes = %v, want [1]", exit.Codes())
@@ -600,27 +646,9 @@ func TestStrictIgnoreOnlyHidesUnknownKeys(t *testing.T) {
 	}
 }
 
-// The option does nothing without strict mode, which is what it is for.
-func TestStrictIgnoreWithoutStrictConfigDoesNothing(t *testing.T) {
-	codes, recorder, ran := strictRun(t,
-		map[string]string{"SVC_ADRR": ":9"}, "",
-		foundation.WithStrictIgnore("SVC_*_X"),
-	)
-
-	if !ran || len(codes) != 0 {
-		t.Fatalf("ran = %v, exit codes = %v, want a normal run", ran, codes)
-	}
-
-	for _, l := range loggedEntries(recorder) {
-		if strings.Contains(l.msg, "ignored") {
-			t.Fatalf("nothing should be reported about ignoring: %v", l)
-		}
-	}
-}
-
 func TestStrictIgnoreWithNoPatternsChangesNothing(t *testing.T) {
 	codes, _, _ := strictRun(t, map[string]string{"SVC_ADRR": ":9"}, "",
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore(),
+		withStrict(), withStrictIgnore(),
 	)
 
 	if len(codes) != 1 {
@@ -628,8 +656,9 @@ func TestStrictIgnoreWithNoPatternsChangesNothing(t *testing.T) {
 	}
 }
 
-// A pattern that is wrong stops startup, before anything runs, whether or not
-// strict mode is on: it never quietly ignores nothing, or too much.
+// A pattern that is wrong stops startup, before the root function goes on: it
+// never quietly ignores nothing, or too much. Patterns are given with Strict, so
+// strict mode is on when they are.
 func TestStrictIgnoreRejectsBadPatternsAtStartup(t *testing.T) {
 	for name, patterns := range map[string][]string{
 		"empty":           {""},
@@ -641,44 +670,37 @@ func TestStrictIgnoreRejectsBadPatternsAtStartup(t *testing.T) {
 		"too many":        manyIgnorePatterns(100),
 		"one bad of many": {"SVC_A_*", "*"},
 	} {
-		for _, strict := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s strict=%v", name, strict), func(t *testing.T) {
-				opts := []foundation.Option{foundation.WithStrictIgnore(patterns...)}
-				if strict {
-					opts = append(opts, foundation.WithStrictConfig())
+		t.Run(name, func(t *testing.T) {
+			codes, recorder, ran := strictRun(t, map[string]string{"SVC_NAME": "x"}, "", withStrict(), withStrictIgnore(patterns...))
+
+			if ran {
+				t.Fatal("the service must not start with a bad ignore pattern")
+			}
+
+			if len(codes) != 1 || codes[0] != 1 {
+				t.Fatalf("exit codes = %v, want [1]", codes)
+			}
+
+			var failure *logged
+
+			for _, l := range loggedEntries(recorder) {
+				l := l
+
+				if l.level >= slog.LevelError {
+					failure = &l
 				}
+			}
 
-				codes, recorder, ran := strictRun(t, map[string]string{"SVC_NAME": "x"}, "", opts...)
+			if failure == nil {
+				t.Fatal("expected the failure to be logged")
+			}
 
-				if ran {
-					t.Fatal("the service must not start with a bad ignore pattern")
+			for k, v := range failure.attrs {
+				if strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+					t.Errorf("%s contains a control character: %q", k, v)
 				}
-
-				if len(codes) != 1 || codes[0] != 1 {
-					t.Fatalf("exit codes = %v, want [1]", codes)
-				}
-
-				var failure *logged
-
-				for _, l := range loggedEntries(recorder) {
-					l := l
-
-					if l.level >= slog.LevelError {
-						failure = &l
-					}
-				}
-
-				if failure == nil {
-					t.Fatal("expected the failure to be logged")
-				}
-
-				for k, v := range failure.attrs {
-					if strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r == 0x7f }) {
-						t.Errorf("%s contains a control character: %q", k, v)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -698,7 +720,7 @@ func TestStrictIgnoreIsVisibleInTheLog(t *testing.T) {
 	_, recorder, _ := strictRun(t,
 		map[string]string{"SVC_NAME": "x", "SVC_LEGACY_A": "1", "SVC_LEGACY_B": "2"},
 		`{"svc": {"_comment": "x"}}`,
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore("SVC_LEGACY_*", "*._comment"),
+		withStrict(), withStrictIgnore("SVC_LEGACY_*", "*._comment"),
 	)
 
 	var summary []logged
@@ -731,7 +753,7 @@ func TestStrictIgnoreIsVisibleInTheLog(t *testing.T) {
 // reader can see the check is running with exceptions.
 func TestStrictIgnoreSummaryAppearsEvenWhenNothingWasIgnored(t *testing.T) {
 	_, recorder, _ := strictRun(t, map[string]string{"SVC_NAME": "x"}, "",
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore("SVC_LEGACY_*"),
+		withStrict(), withStrictIgnore("SVC_LEGACY_*"),
 	)
 
 	for _, l := range loggedEntries(recorder) {
@@ -753,7 +775,7 @@ func TestStrictIgnoreEscapesTheKeysItLogs(t *testing.T) {
 	_, recorder, _ := strictRun(t,
 		map[string]string{"SVC_NAME": "x", "SVC_LEGACY_\nlevel=ERROR forged\x1b[2J": "1"},
 		"",
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore("SVC_LEGACY_*"),
+		withStrict(), withStrictIgnore("SVC_LEGACY_*"),
 	)
 
 	var found bool
@@ -787,7 +809,7 @@ func TestStrictIgnoreIsFastOnALargeEnvironment(t *testing.T) {
 	start := time.Now()
 
 	codes, recorder, _ := strictRun(t, vars, "",
-		foundation.WithStrictConfig(), foundation.WithStrictIgnore(manyIgnorePatterns(64)...),
+		withStrict(), withStrictIgnore(manyIgnorePatterns(64)...),
 	)
 
 	if elapsed := time.Since(start); elapsed > 20*time.Second {

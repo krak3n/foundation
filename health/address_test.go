@@ -21,7 +21,7 @@ import (
 // is the only way to change it: port 0 in the address is a random port on that
 // host, which is what the random port option was for.
 func TestTheHealthAddressComesOnlyFromConfiguration(t *testing.T) {
-	addr, stop := startHealth(t, nil, nil, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+	addr, stop := startHealth(t, nil, nil, withProviders(env.New(env.WithMap(map[string]string{
 		"TEST_HEALTH_ADDR": "127.0.0.1:0",
 	}))))
 
@@ -78,10 +78,12 @@ func TestAnEmptyHealthAddressIsRefused(t *testing.T) {
 			recorder.Install(t)
 
 			foundation.Run("test", func(f *foundation.F) {
+				f.Config().Set(env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": ""})))
+
 				health.Server(f)
 
 				f.Shutdown("done")
-			}, foundation.WithDryRun(dry), foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": ""}))))
+			}, foundation.WithDryRun(dry))
 
 			if codes := exit.Codes(); !slices.Equal(codes, []int{1}) {
 				t.Fatalf("exit codes = %v, want [1]", codes)

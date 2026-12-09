@@ -36,7 +36,7 @@ func TestAProviderProblemForATemplateFieldIsNotFollowedByAnExpansionProblem(t *t
 			Name string `config:"expand"`
 		}
 
-		f.Load(&cfg, boom)
+		f.Config().Load(&cfg, boom)
 	}, foundation.WithLookupEnv(func(string) (string, bool) { return "", false }))
 
 	assertExitCodes(t, exit, 1)

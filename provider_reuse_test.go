@@ -5,8 +5,6 @@ import (
 	"testing/synctest"
 
 	"go.krak3n.dev/foundation"
-	"go.krak3n.dev/foundation/config/env"
-	"go.krak3n.dev/foundation/config/flags"
 	"go.krak3n.dev/foundation/foundationtest"
 )
 
@@ -20,106 +18,35 @@ type reuseConfig struct {
 	Addr string `config:"addr" flag:"addr"`
 }
 
-// providerOptions are the ways a program gives a flags provider of its own.
-func providerOptions() map[string]func() []foundation.Option {
-	args := []string{"--addr", ":1"}
-
-	return map[string]func() []foundation.Option{
-		"WithConfigProviders": func() []foundation.Option {
-			return []foundation.Option{foundation.WithConfigProviders(
-				flags.New(flags.WithArgs(args)),
-				env.New(env.WithMap(map[string]string{})),
-			)}
-		},
-		"SetCommandConfig": func() []foundation.Option {
-			return []foundation.Option{
-				foundation.WithArgs(args),
-				foundation.SetCommandConfig(flags.New(flags.WithArgs(args))),
-			}
-		},
-	}
-}
-
-func TestAFlagsProviderOfTheProgramsOwnSurvivesRestarts(t *testing.T) {
-	for name, options := range providerOptions() {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				exit := installExit(t)
-
-				recorder := foundationtest.NewLogRecorder()
-				recorder.Install(t)
-
-				var (
-					p     program
-					addrs []string
-				)
-
-				foundation.Run("svc", p.fn(func(f *foundation.F, n int) {
-					var c reuseConfig
-
-					f.Load(&c)
-
-					addrs = append(addrs, c.Addr)
-
-					if n < 4 {
-						f.Restart("again")
-
-						return
-					}
-
-					f.Shutdown("done")
-				}), options()...)
-
-				settle()
-
-				if got := p.instances(); got != 4 {
-					t.Errorf("%d instances ran, want 4", got)
-				}
-
-				if got := p.candidates.Load(); got != 3 {
-					t.Errorf("%d candidates ran, want 3", got)
-				}
-
-				for _, a := range addrs {
-					if a != ":1" {
-						t.Errorf("an instance read Addr = %q, want :1", a)
-					}
-				}
-
-				for _, l := range loggedEntries(recorder) {
-					switch l.msg {
-					case "restart rejected", "invalid configuration":
-						t.Errorf("%q was logged: %v", l.msg, l.attrs)
-					}
-				}
-
-				assertExitCodes(t, exit)
-			})
-		})
-	}
-}
-
 // The candidate is run with the same options, so it loads the root function's
-// whole configuration again beside the live instance, which loads more later.
-func TestACandidateAndTheLiveInstanceShareAFlagsProvider(t *testing.T) {
+// whole configuration again beside the live instance, which loads more later: the
+// arguments are read by each of them, and neither makes the other's read a
+// second reader of a flag.
+func TestACandidateAndTheLiveInstanceBothReadTheArguments(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		exit := installExit(t)
 
 		recorder := foundationtest.NewLogRecorder()
 		recorder.Install(t)
 
-		var p program
+		// The candidate is a dry run that returns before the body, so it reads the
+		// arguments itself: an argument that nothing read is a mistake.
+		p := program{onCandidate: func(f *foundation.F, _ int) {
+			var c reuseConfig
+
+			f.Config().Load(&c)
+		}}
 
 		foundation.Run("svc", p.fn(func(f *foundation.F, n int) {
 			f.Run("worker", func(w *foundation.F) {
 				var c reuseConfig
 
-				w.Load(&c)
+				w.Config().Load(&c)
 			})
 
 			var c reuseConfig
 
-			f.Load(&c)
+			f.Config().Load(&c)
 
 			if n == 1 {
 				f.Restart("again")
@@ -128,7 +55,7 @@ func TestACandidateAndTheLiveInstanceShareAFlagsProvider(t *testing.T) {
 			}
 
 			f.Shutdown("done")
-		}), foundation.WithConfigProviders(flags.New(flags.WithArgs([]string{"--addr", ":1"}))))
+		}), foundation.WithArgs([]string{"--addr", ":1"}))
 
 		settle()
 
@@ -146,10 +73,10 @@ func TestACandidateAndTheLiveInstanceShareAFlagsProvider(t *testing.T) {
 	})
 }
 
-// The same provider in two runs of Run, which is what a test does and a program
-// that embeds another one may.
-func TestAFlagsProviderCanBeUsedByTwoRuns(t *testing.T) {
-	provider := flags.New(flags.WithArgs([]string{"--addr", ":1"}))
+// The same arguments in two runs of Run, which is what a test does and a program
+// that embeds another one may: each run reads them afresh.
+func TestTheSameArgumentsCanBeUsedByTwoRuns(t *testing.T) {
+	args := []string{"--addr", ":1"}
 
 	for run := 1; run <= 2; run++ {
 		exit := installExit(t)
@@ -159,10 +86,10 @@ func TestAFlagsProviderCanBeUsedByTwoRuns(t *testing.T) {
 		foundation.Run("svc", func(f *foundation.F) {
 			var c reuseConfig
 
-			f.Load(&c)
+			f.Config().Load(&c)
 
 			got = c.Addr
-		}, foundation.WithConfigProviders(provider))
+		}, foundation.WithArgs(args))
 
 		if got != ":1" {
 			t.Errorf("run %d: Addr = %q, want :1", run, got)
@@ -185,14 +112,16 @@ func TestTwoDifferentStructsSharingAFlagAreStillRefused(t *testing.T) {
 	}
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Set()
+
 		var a reuseConfig
 
-		f.Load(&a)
+		f.Config().Load(&a)
 
 		var b other
 
-		f.Load(&b)
-	}, foundation.WithConfigProviders(flags.New(flags.WithArgs([]string{"--addr", ":1"}))))
+		f.Config().Load(&b)
+	}, foundation.WithArgs([]string{"--addr", ":1"}))
 
 	assertExitCodesEqual(t, exit.Codes(), 1)
 

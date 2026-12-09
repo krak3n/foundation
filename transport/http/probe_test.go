@@ -20,7 +20,9 @@ func inF(t *testing.T, fn func(f *foundation.F)) {
 
 	foundationtest.NewExitRecorder().Install(t)
 
-	foundation.Run("probe-test", fn, foundation.WithConfigProviders())
+	foundation.Run("probe-test", configured(fn, func(c *foundation.Config) {
+		c.Set()
+	}))
 }
 
 func statusOf(t *testing.T, url string) (monitor.Status, error) {

@@ -60,7 +60,7 @@ func TestAnAtomicLinkSwapIsAChange(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -68,7 +68,9 @@ func TestAnAtomicLinkSwapIsAChange(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.Dir(dir, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.Dir(dir, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{":1", ":2"}) {
 			t.Fatalf("the instances read %v, want [:1 :2]", got)
@@ -114,7 +116,7 @@ func TestALinkedFileThatIsRetargetedIsAChange(t *testing.T) {
 
 		var c cfgProgram
 
-		foundation.Run("svc", c.fn(func(f *foundation.F, n int, _ cfgDoc) {
+		foundation.Run("svc", configured(c.fn(func(f *foundation.F, n int, _ cfgDoc) {
 			if n > 1 {
 				f.Shutdown("done")
 
@@ -122,7 +124,9 @@ func TestALinkedFileThatIsRetargetedIsAChange(t *testing.T) {
 			}
 
 			until(f)
-		}), quick(foundation.RestartPolicy{}), foundation.WithDocumentConfig(json.File(link, asked)))
+		}), func(c *foundation.Config) {
+			c.Add(json.File(link, asked))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := c.read(); !equalStrings(got, []string{":1", ":2"}) {
 			t.Fatalf("the instances read %v, want [:1 :2]", got)

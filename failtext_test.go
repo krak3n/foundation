@@ -242,25 +242,6 @@ func TestAHugeFailureIsCutShort(t *testing.T) {
 	})
 }
 
-// Every startup mistake is said at once (see the options tests), on one line, so
-// escaping the text of the failure leaves them readable.
-func TestStartupMistakesAreSaidOnOneLine(t *testing.T) {
-	res := runStartup(t,
-		foundation.WithDocumentConfig(),
-		foundation.WithStrictIgnore(""),
-	)
-
-	refusesStartup(t, res, "invalid configuration options", "invalid WithStrictIgnore")
-
-	if strings.ContainsRune(res.failure, '\n') || strings.Contains(res.failure, `\n`) {
-		t.Errorf("the failure %q runs over more than one line", res.failure)
-	}
-
-	if !strings.Contains(res.failure, "; ") {
-		t.Errorf("the failure %q does not separate the mistakes", res.failure)
-	}
-}
-
 // The name of a function can be data (a worker named after an id from
 // configuration), so it is escaped in the fn attribute of what it logs. The name
 // itself, and the path, are the program's own and are left as they are.
@@ -304,5 +285,21 @@ func TestTheNameOfAFunctionIsEscapedWhereItIsLogged(t *testing.T) {
 		if !strings.Contains(fn, want) {
 			t.Errorf("fn = %q does not read %q", fn, want)
 		}
+	}
+}
+
+// Every startup mistake is said at once, on one line, so escaping the text of the
+// failure leaves them readable.
+func TestStartupMistakesAreSaidOnOneLine(t *testing.T) {
+	res := runStartup(t, foundation.WithRestartPolicy(foundation.RestartPolicy{Debounce: -1, Limit: -1}))
+
+	refusesStartup(t, res, "invalid configuration options", "Debounce must be between", "Limit must be between")
+
+	if strings.ContainsRune(res.failure, '\n') || strings.Contains(res.failure, `\n`) {
+		t.Errorf("the failure %q runs over more than one line", res.failure)
+	}
+
+	if !strings.Contains(res.failure, "; ") {
+		t.Errorf("the failure %q does not separate the mistakes", res.failure)
 	}
 }

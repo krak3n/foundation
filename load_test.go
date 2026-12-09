@@ -18,7 +18,6 @@ import (
 	"go.krak3n.dev/foundation"
 	"go.krak3n.dev/foundation/config"
 	"go.krak3n.dev/foundation/config/env"
-	"go.krak3n.dev/foundation/config/flags"
 	"go.krak3n.dev/foundation/config/json"
 	"go.krak3n.dev/foundation/foundationtest"
 )
@@ -60,7 +59,7 @@ func TestLoadUsesDefaultProviders(t *testing.T) {
 	var cfg loadConfig
 
 	foundation.Run("test", func(f *foundation.F) {
-		f.Load(&cfg)
+		f.Config().Load(&cfg)
 	})
 
 	if cfg.Addr != ":env" || cfg.Name != "" {
@@ -74,7 +73,7 @@ func TestLoadKeepsDefaultsWhenNothingIsFound(t *testing.T) {
 	cfg := loadConfig{Addr: ":default"}
 
 	foundation.Run("test", func(f *foundation.F) {
-		f.Load(&cfg)
+		f.Config().Load(&cfg)
 	})
 
 	if cfg.Addr != ":default" {
@@ -92,10 +91,12 @@ func TestLoadUsesThePathOfTheCallingFunction(t *testing.T) {
 	var cfg loadConfig
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Add(json.File("config.json"))
+
 		f.Run("http", func(f *foundation.F) {
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 		})
-	}, foundation.WithDocumentConfig(json.File("config.json")))
+	})
 
 	if cfg.Addr != ":json" || cfg.Name != "from-env" {
 		t.Fatalf("unexpected config: %+v", cfg)
@@ -108,19 +109,21 @@ func TestLoadSharesProvidersAcrossTheTree(t *testing.T) {
 	var cfg loadConfig
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(json.Raw([]byte(`{"test": {"a": {"b": {"name": "deep"}}}}`)))
+
 		f.Run("a", func(f *foundation.F) {
 			f.Run("b", func(f *foundation.F) {
-				f.Load(&cfg)
+				f.Config().Load(&cfg)
 			})
 		})
-	}, foundation.WithConfigProviders(json.Raw([]byte(`{"test": {"a": {"b": {"name": "deep"}}}}`))))
+	})
 
 	if cfg.Name != "deep" {
 		t.Fatalf("expected providers set on Run to reach a nested function, got %+v", cfg)
 	}
 }
 
-func TestWithConfigProvidersReplacesTheDefaults(t *testing.T) {
+func TestSetReplacesTheDefaults(t *testing.T) {
 	dir := inTempDir(t)
 
 	writeConfigJSON(t, dir, `{"test": {"name": "from-file"}}`)
@@ -130,8 +133,10 @@ func TestWithConfigProvidersReplacesTheDefaults(t *testing.T) {
 	var cfg loadConfig
 
 	foundation.Run("test", func(f *foundation.F) {
-		f.Load(&cfg)
-	}, foundation.WithConfigProviders(env.New()))
+		f.Config().Set(env.New())
+
+		f.Config().Load(&cfg)
+	})
 
 	// Env only: nothing else is read.
 	if cfg.Addr != ":env" || cfg.Name != "" {
@@ -139,7 +144,7 @@ func TestWithConfigProvidersReplacesTheDefaults(t *testing.T) {
 	}
 }
 
-func TestWithConfigProvidersWithNoProvidersLoadsNothing(t *testing.T) {
+func TestSetWithNoProvidersLoadsNothing(t *testing.T) {
 	dir := inTempDir(t)
 
 	writeConfigJSON(t, dir, `{"test": {"name": "from-file"}}`)
@@ -149,8 +154,10 @@ func TestWithConfigProvidersWithNoProvidersLoadsNothing(t *testing.T) {
 	cfg := loadConfig{Name: "default"}
 
 	foundation.Run("test", func(f *foundation.F) {
-		f.Load(&cfg)
-	}, foundation.WithConfigProviders())
+		f.Config().Set()
+
+		f.Config().Load(&cfg)
+	})
 
 	if cfg.Addr != "" || cfg.Name != "default" {
 		t.Fatalf("expected config loading to be switched off, got %+v", cfg)
@@ -165,8 +172,10 @@ func TestLoadExplicitProvidersBypassTheTreesProviders(t *testing.T) {
 	var cfg loadConfig
 
 	foundation.Run("test", func(f *foundation.F) {
-		f.Load(&cfg, env.New())
-	}, foundation.WithConfigProviders(json.Raw([]byte(`{"test": {"addr": ":json", "name": "from-json"}}`))))
+		f.Config().Set(json.Raw([]byte(`{"test": {"addr": ":json", "name": "from-json"}}`)))
+
+		f.Config().Load(&cfg, env.New())
+	})
 
 	if cfg.Addr != "" || cfg.Name != "from-env" {
 		t.Fatalf("expected only the explicit provider to be used, got %+v", cfg)
@@ -185,7 +194,7 @@ func TestLoadAppliesProvidersInOrder(t *testing.T) {
 	var cfg loadConfig
 
 	foundation.Run("test", func(f *foundation.F) {
-		f.Load(&cfg, setName("first"), setName("second"), setName("third"))
+		f.Config().Load(&cfg, setName("first"), setName("second"), setName("third"))
 	})
 
 	if cfg.Name != "third" {
@@ -204,7 +213,7 @@ func TestLoadPassesThePathToProviders(t *testing.T) {
 
 	foundation.Run("svc", func(f *foundation.F) {
 		f.Run("http", func(f *foundation.F) {
-			f.Load(&loadConfig{}, record)
+			f.Config().Load(&loadConfig{}, record)
 		})
 	})
 
@@ -217,7 +226,7 @@ func TestLoadSkipsNilProviders(t *testing.T) {
 	cfg := loadConfig{}
 
 	foundation.Run("test", func(f *foundation.F) {
-		f.Load(&cfg, nil, config.ProviderFunc(func(_ []string, dst any) error {
+		f.Config().Load(&cfg, nil, config.ProviderFunc(func(_ []string, dst any) error {
 			dst.(*loadConfig).Name = "set"
 
 			return nil
@@ -240,7 +249,7 @@ func TestLoadErrorFailsTheFunction(t *testing.T) {
 
 	foundation.Run("test", func(f *foundation.F) {
 		f.Run("loads", func(f *foundation.F) {
-			f.Load(&loadConfig{}, failing)
+			f.Config().Load(&loadConfig{}, failing)
 
 			afterLoad = true // Load fails the function, so this must not run.
 		})
@@ -276,8 +285,10 @@ func TestLoadWithAnInjectedEnvironment(t *testing.T) {
 			}
 
 			foundation.Run("svc", func(f *foundation.F) {
-				f.Load(&cfg)
-			}, foundation.WithConfigProviders(env.New(env.WithLookup(lookup))))
+				f.Config().Set(env.New(env.WithLookup(lookup)))
+
+				f.Config().Load(&cfg)
+			})
 
 			if cfg.Name != name {
 				t.Fatalf("expected %q, got %q", name, cfg.Name)
@@ -410,7 +421,7 @@ func TestLoadRequiredWorksWithACommonName(t *testing.T) {
 		Port int    `config:"port,required" env:"PORT_NUMBER" json:"portNo"`
 	}
 
-	res := loadWith(t, &cfg{}, nil, foundation.WithDocumentConfig(json.File("config.json")))
+	res := loadWith(t, &cfg{}, nil, withAdded(json.File("config.json")))
 
 	if res.finished || !slices.Equal(fieldsOf(res.problems), []string{"Addr", "Port"}) {
 		t.Fatalf("unexpected result: %+v", res)
@@ -481,17 +492,16 @@ func TestLoadExpandsAFieldWithACommonName(t *testing.T) {
 	var got cfg
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&got)
-	},
-		foundation.WithConfigProviders(envOf(map[string]string{"SVC_URL": "https://${HOST}:8443"})),
-		foundation.WithLookupEnv(func(name string) (string, bool) {
-			if name == "HOST" {
-				return "example.com", true
-			}
+		f.Config().Set(envOf(map[string]string{"SVC_URL": "https://${HOST}:8443"}))
 
-			return "", false
-		}),
-	)
+		f.Config().Load(&got)
+	}, foundation.WithLookupEnv(func(name string) (string, bool) {
+		if name == "HOST" {
+			return "example.com", true
+		}
+
+		return "", false
+	}))
 
 	assertExitCodes(t, exit)
 
@@ -567,8 +577,11 @@ func TestStrictConfigKnowsTheEffectiveNames(t *testing.T) {
 		exit := installExit(t)
 
 		foundation.Run("svc", func(f *foundation.F) {
-			f.Load(&cfg{})
-		}, foundation.WithConfigProviders(envOf(vars)), foundation.WithStrictConfig())
+			f.Config().Strict()
+			f.Config().Set(envOf(vars))
+
+			f.Config().Load(&cfg{})
+		})
 
 		return exit.Codes()
 	}
@@ -600,11 +613,10 @@ func TestHelpShowsNoCommonNames(t *testing.T) {
 	var out bytes.Buffer
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&cfg{})
-	},
-		foundation.WithConfigProviders(envOf(nil), flags.New(flags.WithArgs([]string{"--help"}))),
-		foundation.WithHelpOutput(&out),
-	)
+		f.Config().Set(envOf(nil))
+
+		f.Config().Load(&cfg{})
+	}, foundation.WithHelpOutput(&out), foundation.WithArgs([]string{"--help"}))
 
 	assertExitCodes(t, exit)
 
@@ -676,7 +688,7 @@ func TestLoadReportsEveryProblemFromEveryProvider(t *testing.T) {
 	})
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, first, second)
+		f.Config().Load(&loadConfig{}, first, second)
 
 		afterLoad = true
 	})
@@ -743,7 +755,7 @@ func TestLoadLogsProblemsThatAreNotFieldErrors(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, failing(errors.New("could not open config.json")))
+		f.Config().Load(&loadConfig{}, failing(errors.New("could not open config.json")))
 	})
 
 	var problems []logged
@@ -773,7 +785,7 @@ func TestLoadOmitsFieldErrorAttributesThatAreEmpty(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, failing(&config.FieldError{Provider: "env", Field: "Name", Err: errors.New("no name in tag")}))
+		f.Config().Load(&loadConfig{}, failing(&config.FieldError{Provider: "env", Field: "Name", Err: errors.New("no name in tag")}))
 	})
 
 	for _, l := range loggedEntries(recorder) {
@@ -803,7 +815,7 @@ func TestLoadFlattensNestedJoinedErrors(t *testing.T) {
 	)
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, failing(nested))
+		f.Config().Load(&loadConfig{}, failing(nested))
 	})
 
 	var errs []string
@@ -828,7 +840,7 @@ func TestLoadLogsNothingWhenThereAreNoProblems(t *testing.T) {
 	ok := config.ProviderFunc(func([]string, any) error { return nil })
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, ok, ok)
+		f.Config().Load(&loadConfig{}, ok, ok)
 	})
 
 	for _, l := range loggedEntries(recorder) {
@@ -974,7 +986,7 @@ func TestProblemLogsEscapeControlCharacters(t *testing.T) {
 	}
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, failing(hostile))
+		f.Config().Load(&loadConfig{}, failing(hostile))
 	})
 
 	var problems []logged
@@ -1020,8 +1032,11 @@ func TestStrictConfigLogsEscapeControlCharacters(t *testing.T) {
 	vars := map[string]string{"SVC_X\nINFO forged": "1", "SVC_\x1b[2J": "1"}
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&strictConfig{})
-	}, foundation.WithConfigProviders(env.New(env.WithMap(vars))), foundation.WithStrictConfig())
+		f.Config().Strict()
+		f.Config().Set(env.New(env.WithMap(vars)))
+
+		f.Config().Load(&strictConfig{})
+	})
 
 	problems := problemsLogged(recorder)
 
@@ -1053,7 +1068,7 @@ func TestProblemLogsLeaveOrdinaryTextAlone(t *testing.T) {
 	}
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, failing(fe))
+		f.Config().Load(&loadConfig{}, failing(fe))
 	})
 
 	for _, l := range loggedEntries(recorder) {
@@ -1110,7 +1125,7 @@ func TestAProgramThatNamesAFileReadsIt(t *testing.T) {
 
 	var cfg loadConfig
 
-	res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.File("config.json")))
+	res := loadWith(t, &cfg, nil, withAdded(json.File("config.json")))
 
 	if !res.finished || cfg.Addr != "from-file" || cfg.Name != "from-env" {
 		t.Fatalf("got %+v (finished %v)", cfg, res.finished)
@@ -1124,11 +1139,11 @@ func TestANamedFileIsSkippedWhenMissingUnlessRequired(t *testing.T) {
 
 	var cfg loadConfig
 
-	if res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.File("missing.json"))); !res.finished {
+	if res := loadWith(t, &cfg, nil, withAdded(json.File("missing.json"))); !res.finished {
 		t.Fatalf("a missing optional file should be skipped: %+v", res.problems)
 	}
 
-	res := loadWith(t, &cfg, nil, foundation.WithDocumentConfig(json.File("missing.json", config.WithRequired())))
+	res := loadWith(t, &cfg, nil, withAdded(json.File("missing.json", config.WithRequired())))
 
 	if res.finished || !slices.Equal(res.exit, []int{1}) {
 		t.Fatalf("finished %v, exit %v, want a required file to fail when missing", res.finished, res.exit)
@@ -1139,7 +1154,7 @@ func TestANamedFileIsSkippedWhenMissingUnlessRequired(t *testing.T) {
 func TestANamedFileMustBeARegularFile(t *testing.T) {
 	inTempDir(t)
 
-	res := loadWith(t, &loadConfig{}, nil, foundation.WithDocumentConfig(json.File(t.TempDir())))
+	res := loadWith(t, &loadConfig{}, nil, withAdded(json.File(t.TempDir())))
 
 	if res.finished || !slices.Equal(res.exit, []int{1}) {
 		t.Fatalf("finished %v, exit %v, want a directory refused", res.finished, res.exit)
@@ -1164,7 +1179,7 @@ func TestNoLogLineContainsAConfigurationValue(t *testing.T) {
 	const secret = "hunter2-SECRET"
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&cfg{},
+		f.Config().Load(&cfg{},
 			envOf(map[string]string{"SVC_PORT": secret, "SVC_HOME": "https://admin:" + secret + "@[::1"}),
 			json.Raw([]byte(`{"svc": {"wait": "`+secret+`", "nums": [1, "`+secret+`"]}}`)),
 		)
@@ -1247,7 +1262,7 @@ func TestLoadSkipsATypedNilProvider(t *testing.T) {
 	var typedNil *namedNil
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&cfg, typedNil, nil)
+		f.Config().Load(&cfg, typedNil, nil)
 	})
 
 	if got := exit.Codes(); len(got) != 0 {
@@ -1267,7 +1282,7 @@ func TestHelpAndDryRunSkipATypedNilProvider(t *testing.T) {
 			exit := installExit(t)
 
 			foundation.Run("svc", func(f *foundation.F) {
-				f.Load(&loadConfig{}, typedNil)
+				f.Config().Load(&loadConfig{}, typedNil)
 			}, opt, foundation.WithHelpOutput(io.Discard))
 
 			if got := exit.Codes(); len(got) != 0 {
@@ -1299,8 +1314,10 @@ func TestLoadWithAnUncomparableProviderIsAFailureNotAPanic(t *testing.T) {
 	doc := anyDoc{v: []int{1}}
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, doc)
-	}, foundation.WithDocumentConfig(doc))
+		f.Config().Add(doc)
+
+		f.Config().Load(&loadConfig{}, doc)
+	})
 
 	if got := exit.Codes(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("exit codes = %v, want [1]", got)
@@ -1331,7 +1348,7 @@ func TestProblemLogsEscapeWhatMisleadsAReader(t *testing.T) {
 	}
 
 	foundation.Run("svc", func(f *foundation.F) {
-		f.Load(&loadConfig{}, failing(hostile))
+		f.Config().Load(&loadConfig{}, failing(hostile))
 	})
 
 	var seen int

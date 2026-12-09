@@ -205,8 +205,10 @@ func TestServerFailsAtStartupWithABadTLSPair(t *testing.T) {
 			defer ln.Close()
 
 			foundation.Run("test", func(f *foundation.F) {
+				f.Config().Set()
+
 				server(f, hello, withListener(ln), withTLS(pair[0], pair[1]))
-			}, foundation.WithConfigProviders())
+			})
 
 			if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 				t.Fatalf("exit codes = %v, want [1]", codes)
@@ -267,8 +269,10 @@ func TestReadyKeepsTryingAfterAnError(t *testing.T) {
 		probe := unhealthyProbe(&calls, refused, notYet, healthy)
 
 		foundation.Run("test", func(f *foundation.F) {
+			f.Config().Set()
+
 			transporthttp.Ready(f, 10*time.Second, probe)
-		}, foundation.WithConfigProviders())
+		})
 
 		if calls != 3 {
 			t.Fatalf("the probe was called %d times, want 3: an error, not yet healthy, then healthy", calls)
@@ -295,10 +299,12 @@ func TestReadyFailsIfTheServerNeverBecomesHealthy(t *testing.T) {
 		probe := unhealthyProbe(&calls, refused)
 
 		foundation.Run("test", func(f *foundation.F) {
+			f.Config().Set()
+
 			transporthttp.Ready(f, time.Second, probe)
 
 			reached = true
-		}, foundation.WithConfigProviders())
+		})
 
 		if reached {
 			t.Fatal("Ready returned normally for a server that never became healthy")
@@ -328,6 +334,8 @@ func TestReadyReturnsOnShutdown(t *testing.T) {
 		probe := unhealthyProbe(&calls, notYet)
 
 		foundation.Run("test", func(f *foundation.F) {
+			f.Config().Set()
+
 			f.Run("stopper", func(f *foundation.F) {
 				f.Parallel()
 
@@ -340,7 +348,7 @@ func TestReadyReturnsOnShutdown(t *testing.T) {
 
 				returned = true
 			})
-		}, foundation.WithConfigProviders())
+		})
 
 		if !returned || len(exit.Codes()) != 0 {
 			t.Fatalf("returned=%v exit codes=%v", returned, exit.Codes())
@@ -374,7 +382,7 @@ func errsLogged(r *foundationtest.LogRecorder) []string {
 // startupFailure runs a server that is expected to fail while starting, and
 // returns the exit codes and the errors logged. It fails the test if the server
 // starts instead.
-func startupFailure(t *testing.T, opts []opt, fopts ...foundation.Option) (codes []int, errs []string) {
+func startupFailure(t *testing.T, opts []opt, fopts ...any) (codes []int, errs []string) {
 	t.Helper()
 
 	exit := foundationtest.NewExitRecorder()
@@ -395,9 +403,9 @@ func startupFailure(t *testing.T, opts []opt, fopts ...foundation.Option) (codes
 	go func() {
 		defer close(done)
 
-		foundation.Run("test", func(f *foundation.F) {
+		runWith("test", func(f *foundation.F) {
 			server(f, hello, append([]opt{withListener(ln)}, opts...)...)
-		}, append([]foundation.Option{foundation.WithConfigProviders()}, fopts...)...)
+		}, fopts...)
 	}()
 
 	select {
@@ -457,7 +465,7 @@ func TestTLSNeedsBothFiles(t *testing.T) {
 func TestTLSNeedsBothFilesWhenConfigured(t *testing.T) {
 	_, keyFile, _ := keyPair(t)
 
-	codes, errs := startupFailure(t, nil, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+	codes, errs := startupFailure(t, nil, withProviders(env.New(env.WithMap(map[string]string{
 		"TEST_HTTP_SERVER_TLS_KEY_FILE": keyFile,
 	}))))
 
@@ -487,10 +495,12 @@ func TestServeWithOnlyAKeyDoesNotServePlainHTTP(t *testing.T) {
 		defer close(done)
 
 		foundation.Run("test", func(f *foundation.F) {
+			f.Config().Set()
+
 			transporthttp.Serve(f, &http.Server{Handler: hello}, ln, "", keyFile)
 
 			<-f.Context().Done()
-		}, foundation.WithConfigProviders())
+		})
 	}()
 
 	select {
@@ -591,7 +601,7 @@ func TestInvalidProbePathsFailAtStartup(t *testing.T) {
 // An empty value in the environment is a real, empty string for this field.
 func TestInvalidProbePathsFromConfigurationFailAtStartup(t *testing.T) {
 	for _, value := range []string{"/", ""} {
-		codes, errs := startupFailure(t, nil, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+		codes, errs := startupFailure(t, nil, withProviders(env.New(env.WithMap(map[string]string{
 			"TEST_HTTP_SERVER_PROBE_PATH": value,
 		}))))
 
