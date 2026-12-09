@@ -525,7 +525,7 @@ func TestABadEditToAFileIsRejectedAndTheFixIsApplied(t *testing.T) {
 				app := func(f *foundation.F) {
 					var cfg appConfig
 
-					f.Load(&cfg)
+					f.Config().Load(&cfg)
 
 					if f.DryRun() {
 						f.Skip("dry run")
@@ -538,7 +538,7 @@ func TestABadEditToAFileIsRejectedAndTheFixIsApplied(t *testing.T) {
 
 				p.onCandidate = func(f *foundation.F, k int) { app(f) }
 
-				foundation.Run("svc", p.fn(func(f *foundation.F, n int) {
+				foundation.Run("svc", configured(p.fn(func(f *foundation.F, n int) {
 					app(f)
 
 					if n > 1 {
@@ -560,11 +560,10 @@ func TestABadEditToAFileIsRejectedAndTheFixIsApplied(t *testing.T) {
 					f.Restart("fixed")
 
 					until(f)
-				}),
-					foundation.WithDocumentConfig(json.File(path)),
-					foundation.WithStrictConfig(),
-					quick(foundation.RestartPolicy{}),
-				)
+				}), func(c *foundation.Config) {
+					c.Strict()
+					c.Add(json.File(path))
+				}), quick(foundation.RestartPolicy{}))
 
 				mu.Lock()
 				defer mu.Unlock()
@@ -626,7 +625,7 @@ func TestAFileThatGoesBadAfterTheCandidateFailsTheRun(t *testing.T) {
 		app := func(f *foundation.F) {
 			var cfg appConfig
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			if f.DryRun() {
 				f.Skip("dry run")
@@ -641,7 +640,7 @@ func TestAFileThatGoesBadAfterTheCandidateFailsTheRun(t *testing.T) {
 			app(f)
 		}
 
-		foundation.Run("svc", p.fn(func(f *foundation.F, n int) {
+		foundation.Run("svc", configured(p.fn(func(f *foundation.F, n int) {
 			app(f)
 
 			if n == 1 {
@@ -653,10 +652,9 @@ func TestAFileThatGoesBadAfterTheCandidateFailsTheRun(t *testing.T) {
 			}
 
 			f.Shutdown("done")
-		}),
-			foundation.WithDocumentConfig(json.File(path)),
-			quick(foundation.RestartPolicy{}),
-		)
+		}), func(c *foundation.Config) {
+			c.Add(json.File(path))
+		}), quick(foundation.RestartPolicy{}))
 
 		if got := p.instances(); got != 2 {
 			t.Fatalf("%d instances ran, want 2: a failed start is not retried", got)

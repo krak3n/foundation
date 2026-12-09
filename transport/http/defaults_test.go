@@ -17,7 +17,7 @@ import (
 // withDefaults runs the server with fn as its defaults, blocking until it is
 // ready, and returns the address it served on ("" if it did not), the exit codes
 // and what was logged.
-func withDefaults(t *testing.T, fn func(*transporthttp.ServerConfig), fopts ...foundation.Option) (addr string, codes []int, recorder *foundationtest.LogRecorder) {
+func withDefaults(t *testing.T, fn func(*transporthttp.ServerConfig), fopts ...any) (addr string, codes []int, recorder *foundationtest.LogRecorder) {
 	t.Helper()
 
 	exit := foundationtest.NewExitRecorder()
@@ -28,10 +28,10 @@ func withDefaults(t *testing.T, fn func(*transporthttp.ServerConfig), fopts ...f
 
 	// With no configuration of its own, a test is isolated from the real environment.
 	if len(fopts) == 0 {
-		fopts = []foundation.Option{foundation.WithConfigProviders(env.New(env.WithMap(nil)))}
+		fopts = []any{withProviders(env.New(env.WithMap(nil)))}
 	}
 
-	foundation.Run("svc", func(f *foundation.F) {
+	runWith("svc", func(f *foundation.F) {
 		transporthttp.Server(f, hello, transporthttp.WithDefaults(fn))
 
 		for _, e := range entriesNamed(recorder, "serving http server") {
@@ -72,13 +72,13 @@ func TestWithDefaultsAreUsedWhenConfigurationSaysNothing(t *testing.T) {
 
 // Configuration has the last word over a default, whichever layer says it.
 func TestConfigurationOverridesWithDefaults(t *testing.T) {
-	for name, opt := range map[string]func(addr string) []foundation.Option{
-		"the environment": func(addr string) []foundation.Option {
-			return []foundation.Option{foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": addr})))}
+	for name, opt := range map[string]func(addr string) []any{
+		"the environment": func(addr string) []any {
+			return []any{withProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": addr})))}
 		},
-		"a flag": func(addr string) []foundation.Option {
-			return []foundation.Option{
-				foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))),
+		"a flag": func(addr string) []any {
+			return []any{
+				withProviders(env.New(env.WithMap(nil))),
 				foundation.WithArgs([]string{"--http", "--server", "--addr", addr}),
 			}
 		},
@@ -134,10 +134,12 @@ func TestWithDefaultsNilIsSkipped(t *testing.T) {
 	exit.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "127.0.0.1:0"})))
+
 		transporthttp.Server(f, hello, transporthttp.WithDefaults(nil))
 
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_HTTP_SERVER_ADDR": "127.0.0.1:0"}))))
+	})
 
 	if codes := exit.Codes(); len(codes) != 0 {
 		t.Fatalf("exit codes = %v, want none", codes)

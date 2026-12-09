@@ -17,7 +17,6 @@ import (
 
 	"go.krak3n.dev/foundation"
 	"go.krak3n.dev/foundation/config"
-	"go.krak3n.dev/foundation/config/flags"
 )
 
 // --help is a dry run that describes instead of reading: every function loads its
@@ -54,48 +53,48 @@ func helpTree(f *foundation.F) {
 
 	root := helpRoot{Addr: helpDefault}
 
-	f.Load(&root)
+	f.Config().Load(&root)
 
 	f.Run("api", func(f *foundation.F) {
 		f.Help("Runs the API.\nMore detail follows.")
 
-		f.Load(&helpAPI{Workers: 4})
+		f.Config().Load(&helpAPI{Workers: 4})
 
 		f.Run("cache", func(f *foundation.F) {
 			f.Help("Cache settings.")
 
-			f.Load(&helpCache{})
+			f.Config().Load(&helpCache{})
 		})
 	})
 
 	f.Run("http.server", func(f *foundation.F) {
 		f.Help("HTTP server.")
 
-		f.Load(&helpServer{Port: 8080})
+		f.Config().Load(&helpServer{Port: 8080})
 	})
 
 	f.Run("jobs", func(f *foundation.F) {
 		f.Help("Background jobs.")
 
-		f.Run("mail", func(f *foundation.F) { f.Load(&helpMail{}) })
+		f.Run("mail", func(f *foundation.F) { f.Config().Load(&helpMail{}) })
 	})
 
 	f.Run("internal", func(f *foundation.F) {
 		f.Help("Not shown.")
 
-		f.Load(&struct {
+		f.Config().Load(&struct {
 			X int `env:"X"`
 		}{})
 	})
 }
 
 // runHelp runs fn with the arguments, collecting what is printed.
-func runHelp(t *testing.T, args []string, fn foundation.Func, opts ...foundation.Option) (string, argsRun) {
+func runHelp(t *testing.T, args []string, fn foundation.Func, opts ...any) (string, argsRun) {
 	t.Helper()
 
 	var out bytes.Buffer
 
-	res := runArgs(t, args, fn, append([]foundation.Option{foundation.WithHelpOutput(&out)}, opts...)...)
+	res := runArgs(t, args, fn, append([]any{foundation.WithHelpOutput(&out)}, opts...)...)
 
 	return out.String(), res
 }
@@ -267,7 +266,7 @@ func TestHelpStartsNothing(t *testing.T) {
 		sawDryRun = f.DryRun()
 
 		f.Run("server", func(f *foundation.F) {
-			f.Load(&helpServer{})
+			f.Config().Load(&helpServer{})
 
 			if f.DryRun() {
 				f.Skip("help")
@@ -330,11 +329,10 @@ func TestHelpReadsNoProvider(t *testing.T) {
 	out, res := runHelp(t, []string{"--help"}, func(f *foundation.F) {
 		cfg = helpRoot{Addr: helpDefault}
 
-		f.Load(&cfg)
-	}, foundation.WithConfigProviders(
+		f.Config().Load(&cfg)
+	}, withProviders(
 		spy,
 		envOf(map[string]string{"SVC_ADDR": canaryValue}),
-		flags.New(flags.WithArgs([]string{"--help"})),
 	))
 
 	if called || len(res.exit) != 0 {
@@ -352,11 +350,10 @@ func TestHelpReadsNoProvider(t *testing.T) {
 func TestHelpWorksWithBrokenConfiguration(t *testing.T) {
 	out, res := runHelp(t, []string{"--help"}, func(f *foundation.F) {
 		// Required and not set, and a Validate that always fails.
-		f.Load(&helpStrict{})
-	}, foundation.WithConfigProviders(
+		f.Config().Load(&helpStrict{})
+	}, withProviders(
 		envOf(map[string]string{"SVC_PORT": "not-a-number"}),
-		flags.New(flags.WithArgs([]string{"--help"})),
-	), foundation.WithStrictConfig())
+	), withStrict())
 
 	if len(res.exit) != 0 || !strings.Contains(out, "--port int") {
 		t.Fatalf("exit %v, problems %v, output:\n%s", res.exit, argsProblems(res.rec), out)
@@ -382,7 +379,7 @@ func TestHelpRunsCodeAfterLoadWithDefaults(t *testing.T) {
 	_, res := runHelp(t, []string{"--help"}, func(f *foundation.F) {
 		cfg := helpRoot{Addr: helpDefault}
 
-		f.Load(&cfg)
+		f.Config().Load(&cfg)
 
 		after = cfg.Addr
 	})
@@ -424,7 +421,7 @@ func TestArgumentMistakesWinOverHelp(t *testing.T) {
 func TestAFunctionCannotClaimHelp(t *testing.T) {
 	out, res := runHelp(t, []string{"--help"}, func(f *foundation.F) {
 		f.Run("api", func(f *foundation.F) {
-			f.Load(&struct {
+			f.Config().Load(&struct {
 				X bool `flag:"help"`
 			}{})
 		})
@@ -443,10 +440,9 @@ func TestHelpComesOnlyFromTheArguments(t *testing.T) {
 	out, res := runHelp(t, nil, func(f *foundation.F) {
 		dry = f.DryRun()
 
-		f.Load(&helpRoot{})
-	}, foundation.WithConfigProviders(
+		f.Config().Load(&helpRoot{})
+	}, withProviders(
 		envOf(map[string]string{"SVC_HELP": "true", "HELP": "true", "SVC_ADDR": ":1"}),
-		flags.New(flags.WithArgs(nil)),
 	))
 
 	if dry || out != "" || len(res.exit) != 0 {
@@ -456,7 +452,7 @@ func TestHelpComesOnlyFromTheArguments(t *testing.T) {
 
 // With the providers chosen the arguments still say what the run is.
 func TestHelpWorksWithChosenProviders(t *testing.T) {
-	out, res := runHelp(t, []string{"--help"}, helpTree, foundation.WithConfigProviders(envOf(nil)))
+	out, res := runHelp(t, []string{"--help"}, helpTree, withProviders(envOf(nil)))
 
 	if len(res.exit) != 0 || !strings.Contains(out, "Runs the shop.") {
 		t.Fatalf("exit %v, output %q", res.exit, out)
@@ -500,7 +496,7 @@ func TestHelpIsInTheOrderOfRun(t *testing.T) {
 
 				time.Sleep(delays[i])
 
-				f.Load(&helpMail{})
+				f.Config().Load(&helpMail{})
 			})
 		}
 	})
@@ -530,7 +526,7 @@ func TestHelpTextDoesNothingInANormalRun(t *testing.T) {
 		f.Help(strings.Repeat("x", 1<<20))
 		f.Help("the last call wins")
 
-		f.Load(&helpRoot{})
+		f.Config().Load(&helpRoot{})
 	}, foundation.WithHelpOutput(&out))
 
 	if len(res.exit) != 0 || out.Len() != 0 {
@@ -543,7 +539,7 @@ func TestTheLastHelpCallWins(t *testing.T) {
 		f.Help("first")
 		f.Help("second")
 
-		f.Load(&helpRoot{})
+		f.Config().Load(&helpRoot{})
 	})
 
 	if !strings.HasPrefix(out, "second\n") || strings.Contains(out, "first") {
@@ -562,12 +558,12 @@ func TestHelpIsEscaped(t *testing.T) {
 	out, res := runHelp(t, []string{"--help"}, func(f *foundation.F) {
 		f.Help("title \x1b]0;pwned\a\u202e\nsecond line \x00 \u0085")
 
-		f.Load(&helpHostile{})
+		f.Config().Load(&helpHostile{})
 
 		f.Run("api", func(f *foundation.F) {
 			f.Help("first \x1b[31mred\x1b[0m\rforged: line\nmore")
 
-			f.Load(&helpAPI{})
+			f.Config().Load(&helpAPI{})
 		})
 	})
 
@@ -610,7 +606,7 @@ func TestHelpTextIsBounded(t *testing.T) {
 			out, res := runHelp(t, []string{"--help"}, func(f *foundation.F) {
 				f.Help(strings.Repeat("x", tt.n))
 
-				f.Load(&helpRoot{})
+				f.Config().Load(&helpRoot{})
 			})
 
 			if tt.fail {
@@ -630,7 +626,7 @@ func TestHelpTextIsBounded(t *testing.T) {
 
 func TestAHelpTagIsBoundedInTheRun(t *testing.T) {
 	out, res := runHelp(t, []string{"--help"}, func(f *foundation.F) {
-		f.Load(bigTag(1025))
+		f.Config().Load(bigTag(1025))
 	})
 
 	if !slices.Equal(res.exit, []int{1}) || out != "" {
@@ -638,7 +634,7 @@ func TestAHelpTagIsBoundedInTheRun(t *testing.T) {
 	}
 
 	out, res = runHelp(t, []string{"--help"}, func(f *foundation.F) {
-		f.Load(bigTag(1024))
+		f.Config().Load(bigTag(1024))
 	})
 
 	if len(res.exit) != 0 || out == "" {
@@ -656,7 +652,7 @@ func TestHelpOutputIsBounded(t *testing.T) {
 			f.Run("f"+strconv.Itoa(1000+i), func(f *foundation.F) {
 				f.Help(line)
 
-				f.Load(&helpMail{})
+				f.Config().Load(&helpMail{})
 			})
 		}
 	})
@@ -711,7 +707,7 @@ func TestHelpWithManyFunctionsLoadingTogether(t *testing.T) {
 			f.Run("f"+strconv.Itoa(1000+i), func(f *foundation.F) {
 				f.Parallel()
 
-				f.Load(&helpMail{})
+				f.Config().Load(&helpMail{})
 			})
 		}
 	})
@@ -733,7 +729,7 @@ func FuzzHelpText(f *testing.F) {
 			f.Run("api", func(f *foundation.F) {
 				f.Help(field)
 
-				f.Load(&helpAPI{})
+				f.Config().Load(&helpAPI{})
 			})
 		})
 

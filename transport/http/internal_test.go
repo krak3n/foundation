@@ -17,18 +17,24 @@ import (
 	"time"
 
 	"go.krak3n.dev/foundation"
+	"go.krak3n.dev/foundation/config"
 	"go.krak3n.dev/foundation/config/env"
 	"go.krak3n.dev/foundation/config/json"
 	"go.krak3n.dev/foundation/foundationtest"
 	"go.krak3n.dev/foundation/health/monitor"
 )
 
-func inF(t *testing.T, opts []foundation.Option, fn func(f *foundation.F)) {
+// inF runs fn as a root function that reads only the providers it is given.
+func inF(t *testing.T, providers []config.Provider, fn func(f *foundation.F)) {
 	t.Helper()
 
 	foundationtest.NewExitRecorder().Install(t)
 
-	foundation.Run("test", fn, append([]foundation.Option{foundation.WithConfigProviders()}, opts...)...)
+	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(providers...)
+
+		fn(f)
+	})
 }
 
 func TestDefaultServerConfigIsSafe(t *testing.T) {
@@ -82,16 +88,16 @@ func TestNewServerUsesTheTimeouts(t *testing.T) {
 // The defaults are set before configuration is loaded, so configuration can
 // change them, and turn them off with 0.
 func TestTimeoutsCanBeConfigured(t *testing.T) {
-	loaded := func(t *testing.T, provider foundation.Option) ServerConfig {
+	loaded := func(t *testing.T, provider config.Provider) ServerConfig {
 		t.Helper()
 
 		var cfg ServerConfig
 
-		inF(t, []foundation.Option{provider}, func(f *foundation.F) {
+		inF(t, []config.Provider{provider}, func(f *foundation.F) {
 			f.Run("http.server", func(f *foundation.F) {
 				cfg = DefaultServerConfig()
 
-				f.Load(&cfg)
+				f.Config().Load(&cfg)
 			})
 		})
 
@@ -99,10 +105,10 @@ func TestTimeoutsCanBeConfigured(t *testing.T) {
 	}
 
 	t.Run("env", func(t *testing.T) {
-		cfg := loaded(t, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+		cfg := loaded(t, env.New(env.WithMap(map[string]string{
 			"TEST_HTTP_SERVER_READ_HEADER_TIMEOUT": "2s",
 			"TEST_HTTP_SERVER_IDLE_TIMEOUT":        "0",
-		}))))
+		})))
 
 		if cfg.ReadHeaderTimeout != 2*time.Second || cfg.IdleTimeout != 0 {
 			t.Fatalf("ReadHeaderTimeout = %v, IdleTimeout = %v", cfg.ReadHeaderTimeout, cfg.IdleTimeout)
@@ -110,7 +116,7 @@ func TestTimeoutsCanBeConfigured(t *testing.T) {
 	})
 
 	t.Run("json", func(t *testing.T) {
-		cfg := loaded(t, foundation.WithConfigProviders(json.Raw([]byte(`{"test": {"http": {"server": {"read_header_timeout": "0"}}}}`))))
+		cfg := loaded(t, json.Raw([]byte(`{"test": {"http": {"server": {"read_header_timeout": "0"}}}}`)))
 
 		if cfg.ReadHeaderTimeout != 0 || cfg.IdleTimeout != 120*time.Second {
 			t.Fatalf("ReadHeaderTimeout = %v, IdleTimeout = %v", cfg.ReadHeaderTimeout, cfg.IdleTimeout)
@@ -118,7 +124,7 @@ func TestTimeoutsCanBeConfigured(t *testing.T) {
 	})
 
 	t.Run("not configured", func(t *testing.T) {
-		cfg := loaded(t, foundation.WithConfigProviders(env.New(env.WithMap(nil))))
+		cfg := loaded(t, env.New(env.WithMap(nil)))
 
 		if cfg.ReadHeaderTimeout != 10*time.Second {
 			t.Fatalf("ReadHeaderTimeout = %v", cfg.ReadHeaderTimeout)

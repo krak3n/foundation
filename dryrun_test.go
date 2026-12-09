@@ -19,7 +19,7 @@ import (
 
 // dryRun runs fn under the root function "svc" in dry run mode and returns the
 // exit codes and what was logged.
-func dryRun(t *testing.T, fn foundation.Func, opts ...foundation.Option) ([]int, *foundationtest.LogRecorder) {
+func dryRun(t *testing.T, fn foundation.Func, opts ...any) ([]int, *foundationtest.LogRecorder) {
 	t.Helper()
 
 	exit := installExit(t)
@@ -27,7 +27,7 @@ func dryRun(t *testing.T, fn foundation.Func, opts ...foundation.Option) ([]int,
 	recorder := foundationtest.NewLogRecorder()
 	recorder.Install(t)
 
-	foundation.Run("svc", fn, append([]foundation.Option{foundation.WithDryRun(true)}, opts...)...)
+	runWith("svc", fn, append([]any{foundation.WithDryRun(true)}, opts...)...)
 
 	return exit.Codes(), recorder
 }
@@ -103,7 +103,7 @@ func TestDryRunCannotBeSwitchedOnFromTheEnvironmentOrConfiguration(t *testing.T)
 			DryRun bool `env:"DRY_RUN" json:"dry_run"`
 		}
 
-		f.Load(&cfg)
+		f.Config().Load(&cfg)
 
 		on = f.DryRun()
 	})
@@ -329,11 +329,11 @@ func TestADryRunLoadsAndValidatesTheConfiguration(t *testing.T) {
 	t.Run("a mistake fails it", func(t *testing.T) {
 		codes, recorder := dryRun(t, func(f *foundation.F) {
 			f.Run("api", func(f *foundation.F) {
-				f.Load(&cfg{})
+				f.Config().Load(&cfg{})
 
 				f.Skip("dry run")
 			})
-		}, foundation.WithConfigProviders(envOf(map[string]string{"SVC_API_PORT": "not a number"})))
+		}, withProviders(envOf(map[string]string{"SVC_API_PORT": "not a number"})))
 
 		if !slices.Equal(codes, []int{1}) {
 			t.Fatalf("exit codes = %v, want [1]", codes)
@@ -347,11 +347,11 @@ func TestADryRunLoadsAndValidatesTheConfiguration(t *testing.T) {
 	t.Run("a good configuration passes", func(t *testing.T) {
 		codes, _ := dryRun(t, func(f *foundation.F) {
 			f.Run("api", func(f *foundation.F) {
-				f.Load(&cfg{})
+				f.Config().Load(&cfg{})
 
 				f.Skip("dry run")
 			})
-		}, foundation.WithConfigProviders(envOf(map[string]string{"SVC_API_ADDR": ":1", "SVC_API_PORT": "80"})))
+		}, withProviders(envOf(map[string]string{"SVC_API_ADDR": ":1", "SVC_API_PORT": "80"})))
 
 		if len(codes) != 0 {
 			t.Fatalf("exit codes = %v, want none", codes)
@@ -373,8 +373,8 @@ func (c *validatingConfig) Validate() error {
 
 func TestADryRunRunsValidate(t *testing.T) {
 	codes, _ := dryRun(t, func(f *foundation.F) {
-		f.Load(&validatingConfig{})
-	}, foundation.WithConfigProviders(envOf(map[string]string{"SVC_PORT": "80"})))
+		f.Config().Load(&validatingConfig{})
+	}, withProviders(envOf(map[string]string{"SVC_PORT": "80"})))
 
 	if !slices.Equal(codes, []int{1}) {
 		t.Fatalf("exit codes = %v, want [1]", codes)
@@ -387,11 +387,11 @@ func TestADryRunRunsTheStrictCheck(t *testing.T) {
 	vars := map[string]string{"SVC_NAME": "x", "SVC_ADRR": ":9", "SVC_LEGACY_MODE": "1"}
 
 	codes, recorder := dryRun(t, func(f *foundation.F) {
-		f.Load(&strictConfig{})
+		f.Config().Load(&strictConfig{})
 	},
-		foundation.WithConfigProviders(envOf(vars)),
-		foundation.WithStrictConfig(),
-		foundation.WithStrictIgnore("SVC_LEGACY_*"),
+		withProviders(envOf(vars)),
+		withStrict(),
+		withStrictIgnore("SVC_LEGACY_*"),
 	)
 
 	if !slices.Equal(codes, []int{1}) {
@@ -511,16 +511,16 @@ func TestManyFunctionsCanSkipAtOnce(t *testing.T) {
 // for strict mode: dry run does not change which variables were asked for.
 func TestADryRunCountsEveryLoadForStrictMode(t *testing.T) {
 	codes, _ := dryRun(t, func(f *foundation.F) {
-		f.Load(&strictConfig{})
+		f.Config().Load(&strictConfig{})
 
 		f.Run("http", func(f *foundation.F) {
-			f.Load(&strictConfig{})
+			f.Config().Load(&strictConfig{})
 
 			f.Skip("dry run")
 		})
 	},
-		foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"SVC_NAME": "x", "SVC_HTTP_ADDR": ":1"}))),
-		foundation.WithStrictConfig(),
+		withProviders(env.New(env.WithMap(map[string]string{"SVC_NAME": "x", "SVC_HTTP_ADDR": ":1"}))),
+		withStrict(),
 	)
 
 	if len(codes) != 0 {
@@ -531,7 +531,7 @@ func TestADryRunCountsEveryLoadForStrictMode(t *testing.T) {
 // hungRun runs a dry run whose function "worker" never returns and never skips,
 // and reports how long the run took and what it logged. The clock is fake, so the
 // times are exact.
-func hungRun(t *testing.T, opts ...foundation.Option) (time.Duration, []int, *foundationtest.LogRecorder) {
+func hungRun(t *testing.T, opts ...any) (time.Duration, []int, *foundationtest.LogRecorder) {
 	t.Helper()
 
 	exit := installExit(t)
@@ -546,13 +546,13 @@ func hungRun(t *testing.T, opts ...foundation.Option) (time.Duration, []int, *fo
 
 	start := time.Now()
 
-	foundation.Run("svc", func(f *foundation.F) {
+	runWith("svc", func(f *foundation.F) {
 		f.Run("worker", func(f *foundation.F) {
 			f.SetTimeout(time.Second)
 
 			<-hang
 		})
-	}, append([]foundation.Option{foundation.WithDryRun(true)}, opts...)...)
+	}, append([]any{foundation.WithDryRun(true)}, opts...)...)
 
 	return time.Since(start), exit.Codes(), recorder
 }

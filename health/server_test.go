@@ -16,7 +16,6 @@ import (
 
 	"go.krak3n.dev/foundation"
 	"go.krak3n.dev/foundation/config/env"
-	"go.krak3n.dev/foundation/config/flags"
 	"go.krak3n.dev/foundation/config/json"
 	"go.krak3n.dev/foundation/foundationtest"
 	"go.krak3n.dev/foundation/health"
@@ -26,7 +25,7 @@ import (
 
 // startHealth runs a health server under the root function "test" and returns
 // the address it is listening on, found from its log, and a function to stop it.
-func startHealth(t *testing.T, setup func(f *foundation.F), opts []health.ServerOption, fopts ...foundation.Option) (addr string, stop func()) {
+func startHealth(t *testing.T, setup func(f *foundation.F), opts []health.ServerOption, fopts ...any) (addr string, stop func()) {
 	t.Helper()
 
 	foundationtest.NewExitRecorder().Install(t)
@@ -40,7 +39,7 @@ func startHealth(t *testing.T, setup func(f *foundation.F), opts []health.Server
 	go func() {
 		defer close(done)
 
-		foundation.Run("test", func(f *foundation.F) {
+		runWith("test", func(f *foundation.F) {
 			f.Run("watcher", func(f *foundation.F) {
 				f.Parallel()
 
@@ -56,7 +55,7 @@ func startHealth(t *testing.T, setup func(f *foundation.F), opts []health.Server
 			}
 
 			health.Server(f, opts...)
-		}, append([]foundation.Option{foundation.WithConfigProviders()}, fopts...)...)
+		}, fopts...)
 	}()
 
 	var once bool
@@ -128,12 +127,12 @@ func TestServerListensWhereItIsToldTo(t *testing.T) {
 	want := freeAddr(t)
 
 	tests := map[string]struct {
-		fopts []foundation.Option
+		fopts []any
 	}{
-		"env": {fopts: []foundation.Option{foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+		"env": {fopts: []any{withProviders(env.New(env.WithMap(map[string]string{
 			"TEST_HEALTH_ADDR": want,
 		})))}},
-		"json": {fopts: []foundation.Option{foundation.WithConfigProviders(json.Raw([]byte(fmt.Sprintf(`{"test": {"health": {"addr": %q}}}`, want))))}},
+		"json": {fopts: []any{withProviders(json.Raw([]byte(fmt.Sprintf(`{"test": {"health": {"addr": %q}}}`, want))))}},
 	}
 
 	for name, tt := range tests {
@@ -162,18 +161,18 @@ func failingProbe(f *foundation.F) {
 func TestServerVerboseIsOffUnlessEnabled(t *testing.T) {
 	tests := map[string]struct {
 		opts    []health.ServerOption
-		fopts   func(addr string) []foundation.Option
+		fopts   func(addr string) []any
 		verbose bool
 	}{
 		"default": {},
 		"option":  {opts: []health.ServerOption{health.WithVerbose()}, verbose: true},
-		"env": {fopts: func(addr string) []foundation.Option {
-			return []foundation.Option{foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+		"env": {fopts: func(addr string) []any {
+			return []any{withProviders(env.New(env.WithMap(map[string]string{
 				"TEST_HEALTH_ADDR": addr, "TEST_HEALTH_VERBOSE": "true",
 			})))}
 		}, verbose: true},
-		"json": {fopts: func(addr string) []foundation.Option {
-			return []foundation.Option{foundation.WithConfigProviders(json.Raw([]byte(fmt.Sprintf(`{"test": {"health": {"addr": %q, "verbose": true}}}`, addr))))}
+		"json": {fopts: func(addr string) []any {
+			return []any{withProviders(json.Raw([]byte(fmt.Sprintf(`{"test": {"health": {"addr": %q, "verbose": true}}}`, addr))))}
 		}, verbose: true},
 	}
 
@@ -181,7 +180,7 @@ func TestServerVerboseIsOffUnlessEnabled(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			listen := freeAddr(t)
 
-			fopts := []foundation.Option{foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": listen})))}
+			fopts := []any{withProviders(env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": listen})))}
 			if tt.fopts != nil {
 				fopts = tt.fopts(listen)
 			}
@@ -268,7 +267,7 @@ func TestServerAcceptsAProbeTimeout(t *testing.T) {
 }
 
 func flagProvider(args ...string) foundation.Option {
-	return foundation.WithConfigProviders(flags.New(flags.WithArgs(args)))
+	return foundation.WithArgs(args)
 }
 
 // The health server takes the settings of an HTTP server directly: they are its
@@ -301,10 +300,10 @@ func TestHealthReadsItsAddressFromFlags(t *testing.T) {
 func TestHealthFlagsWinOverTheEnvironment(t *testing.T) {
 	flagged, other := freeAddr(t), freeAddr(t)
 
-	addr, stop := startHealth(t, nil, nil, foundation.WithConfigProviders(
-		env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": other})),
-		flags.New(flags.WithArgs([]string{"--health", "--addr", flagged})),
-	))
+	addr, stop := startHealth(t, nil, nil,
+		withProviders(env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": other}))),
+		foundation.WithArgs([]string{"--health", "--addr", flagged}),
+	)
 
 	defer stop()
 
@@ -435,8 +434,10 @@ func TestHealthABadAddressIsRefusedWithoutBeingEchoed(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": canary})))
+
 		health.Server(f)
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{"TEST_HEALTH_ADDR": canary}))))
+	})
 
 	if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 		t.Fatalf("exit codes = %v", codes)
@@ -469,14 +470,14 @@ func TestTheNestedNamesAreReportedInStrictMode(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("test", func(f *foundation.F) {
-		health.Server(f)
-	},
-		foundation.WithStrictConfig(),
-		foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
+		f.Config().Strict()
+		f.Config().Set(env.New(env.WithMap(map[string]string{
 			"TEST_HEALTH_ADDR":             freeAddr(t),
 			"TEST_HEALTH_HTTP_SERVER_ADDR": ":1",
-		}))),
-	)
+		})))
+
+		health.Server(f)
+	})
 
 	if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 		t.Fatalf("exit codes = %v", codes)
@@ -623,11 +624,10 @@ func TestHealthHelp(t *testing.T) {
 	var out bytes.Buffer
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(nil)))
+
 		health.Server(f)
-	},
-		foundation.WithConfigProviders(env.New(env.WithMap(nil)), flags.New(flags.WithArgs([]string{"--health", "--help"}))),
-		foundation.WithHelpOutput(&out),
-	)
+	}, foundation.WithHelpOutput(&out), foundation.WithArgs([]string{"--health", "--help"}))
 
 	if len(exit.Codes()) != 0 {
 		t.Fatalf("exit codes = %v", exit.Codes())
@@ -782,8 +782,10 @@ func dryRunHealth(t *testing.T, vars map[string]string) (codes []int, addr strin
 	ln.Close()
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(withAddr(vars, addr))))
+
 		health.Server(f)
-	}, foundation.WithDryRun(true), foundation.WithConfigProviders(env.New(env.WithMap(withAddr(vars, addr)))))
+	}, foundation.WithDryRun(true))
 
 	return exit.Codes(), addr
 }

@@ -53,7 +53,7 @@ func (r *rootProbes) seq() iter.Seq[monitor.Probe] {
 // startServer starts an HTTP server on a random port using foundation.Run in a
 // background goroutine. It returns the base URL, a shutdown function, and a
 // done channel that closes when foundation.Run completes.
-func startServer(t *testing.T, handler http.Handler, serverOpts []opt, foundationOpts ...foundation.Option) (baseURL string, shutdown func(), done chan struct{}) {
+func startServer(t *testing.T, handler http.Handler, serverOpts []opt, foundationOpts ...any) (baseURL string, shutdown func(), done chan struct{}) {
 	t.Helper()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -73,7 +73,7 @@ func startServer(t *testing.T, handler http.Handler, serverOpts []opt, foundatio
 	go func() {
 		defer close(done)
 
-		foundation.Run("test", func(f *foundation.F) {
+		runWith("test", func(f *foundation.F) {
 			f.Run("shutdown-watcher", func(f *foundation.F) {
 				f.Parallel()
 
@@ -304,12 +304,14 @@ func TestServerReadsNestedJSONConfigFromANamedFile(t *testing.T) {
 	var body string
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Add(json.File("config.json"))
+
 		server(f, hello, withBlock())
 
 		body = get(t, addr)
 
 		f.Shutdown("done")
-	}, foundation.WithDocumentConfig(json.File("config.json")))
+	})
 
 	if body != "hello" {
 		t.Fatalf("unexpected body %q", body)
@@ -353,6 +355,10 @@ func TestServerWithConfigRunsWhereItIsGivenAndLoadsNothing(t *testing.T) {
 	var body string
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(map[string]string{
+			"TEST_HTTP_SERVER_ADDR": "256.0.0.1:1",
+		})))
+
 		cfg := transporthttp.DefaultServerConfig()
 		cfg.Addr = addr
 		cfg.Block = true
@@ -364,9 +370,7 @@ func TestServerWithConfigRunsWhereItIsGivenAndLoadsNothing(t *testing.T) {
 		body = get(t, addr)
 
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders(env.New(env.WithMap(map[string]string{
-		"TEST_HTTP_SERVER_ADDR": "256.0.0.1:1",
-	}))))
+	})
 
 	if body != "hello" {
 		t.Fatalf("body %q", body)
@@ -389,6 +393,8 @@ func TestServerWithConfigBlocks(t *testing.T) {
 	addr := freeAddr(t)
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set()
+
 		cfg := transporthttp.DefaultServerConfig()
 		cfg.Addr = addr
 		cfg.Block = true
@@ -405,7 +411,7 @@ func TestServerWithConfigBlocks(t *testing.T) {
 		}
 
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders())
+	})
 }
 
 // A configuration is checked as it is for the server that loads its own.
@@ -436,6 +442,8 @@ func TestServerWithConfigRefusesMistakes(t *testing.T) {
 			recorder.Install(t)
 
 			foundation.Run("test", func(f *foundation.F) {
+				f.Config().Set()
+
 				cfg := transporthttp.DefaultServerConfig()
 				cfg.Addr = "127.0.0.1:0"
 				tt.change(&cfg)
@@ -443,7 +451,7 @@ func TestServerWithConfigRefusesMistakes(t *testing.T) {
 				f.Run("srv", func(f *foundation.F) {
 					transporthttp.ServerWithConfig(f, cfg, hello)
 				})
-			}, foundation.WithConfigProviders())
+			})
 
 			errs := errsLogged(recorder)
 
@@ -477,13 +485,15 @@ func TestServerWithConfigDoesNotListenInADryRun(t *testing.T) {
 	addr := freeAddr(t)
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set()
+
 		cfg := transporthttp.DefaultServerConfig()
 		cfg.Addr = addr
 
 		f.Run("srv", func(f *foundation.F) {
 			transporthttp.ServerWithConfig(f, cfg, hello)
 		})
-	}, foundation.WithDryRun(true), foundation.WithConfigProviders())
+	}, foundation.WithDryRun(true))
 
 	if len(exit.Codes()) != 0 {
 		t.Fatalf("exit codes = %v", exit.Codes())
@@ -502,7 +512,7 @@ func TestServerWithConfigDoesNotListenInADryRun(t *testing.T) {
 // flagProviders gives the run only flags. The server's function is "http.server",
 // so its settings follow --http --server.
 func flagProviders(args ...string) foundation.Option {
-	return foundation.WithConfigProviders(flags.New(flags.WithArgs(args)))
+	return foundation.WithArgs(args)
 }
 
 func TestServerReadsItsAddressFromFlags(t *testing.T) {
@@ -543,15 +553,14 @@ func TestServerFlagsWinOverTheEnvironment(t *testing.T) {
 	var body string
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(map[string]string{"TEST_HTTP_SERVER_ADDR": "256.0.0.1:1"})))
+
 		server(f, hello, withBlock())
 
 		body = get(t, flagged)
 
 		f.Shutdown("done")
-	}, foundation.WithConfigProviders(
-		env.New(env.WithMap(map[string]string{"TEST_HTTP_SERVER_ADDR": "256.0.0.1:1"})),
-		flags.New(flags.WithArgs([]string{"--http", "--server", "--addr", flagged})),
-	))
+	}, foundation.WithArgs([]string{"--http", "--server", "--addr", flagged}))
 
 	if body != "hello" || len(exit.Codes()) != 0 {
 		t.Fatalf("body %q, exit codes %v", body, exit.Codes())
@@ -726,14 +735,10 @@ func TestHelpDescribesTheServer(t *testing.T) {
 	var out bytes.Buffer
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(map[string]string{"TEST_HTTP_SERVER_ADDR": "canary.internal:1"})))
+
 		transporthttp.Server(f, http.NotFoundHandler())
-	},
-		foundation.WithConfigProviders(
-			env.New(env.WithMap(map[string]string{"TEST_HTTP_SERVER_ADDR": "canary.internal:1"})),
-			flags.New(flags.WithArgs([]string{"--http", "--server", "--help"})),
-		),
-		foundation.WithHelpOutput(&out),
-	)
+	}, foundation.WithHelpOutput(&out), foundation.WithArgs([]string{"--http", "--server", "--help"}))
 
 	if len(exit.Codes()) != 0 {
 		t.Fatalf("exit codes = %v", exit.Codes())
@@ -803,11 +808,10 @@ func TestHelpDoesNotShowTheAddressInCode(t *testing.T) {
 	var out bytes.Buffer
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set()
+
 		server(f, hello, withAddr("canary.internal:1"))
-	},
-		foundation.WithConfigProviders(flags.New(flags.WithArgs([]string{"--http", "--server", "--help"}))),
-		foundation.WithHelpOutput(&out),
-	)
+	}, foundation.WithHelpOutput(&out), foundation.WithArgs([]string{"--http", "--server", "--help"}))
 
 	if len(exit.Codes()) != 0 || !strings.Contains(out.String(), "--addr") || strings.Contains(out.String(), "canary.internal") {
 		t.Fatalf("exit codes %v, help:\n%s", exit.Codes(), out.String())
@@ -816,7 +820,7 @@ func TestHelpDoesNotShowTheAddressInCode(t *testing.T) {
 
 // startedAddr runs the server with the options and providers, and returns the
 // address it listened on, from the log, after answering a request there.
-func startedAddr(t *testing.T, opts []opt, fopts ...foundation.Option) string {
+func startedAddr(t *testing.T, opts []opt, fopts ...any) string {
 	t.Helper()
 
 	exit := foundationtest.NewExitRecorder()
@@ -827,7 +831,7 @@ func startedAddr(t *testing.T, opts []opt, fopts ...foundation.Option) string {
 
 	var addr string
 
-	foundation.Run("test", func(f *foundation.F) {
+	runWith("test", func(f *foundation.F) {
 		server(f, hello, append([]opt{withBlock()}, opts...)...)
 
 		for _, e := range recorder.Entries() {
@@ -851,7 +855,7 @@ func startedAddr(t *testing.T, opts []opt, fopts ...foundation.Option) string {
 		}
 
 		f.Shutdown("done")
-	}, append([]foundation.Option{foundation.WithConfigProviders()}, fopts...)...)
+	}, fopts...)
 
 	if len(exit.Codes()) != 0 {
 		t.Fatalf("exit codes = %v", exit.Codes())
@@ -894,8 +898,10 @@ func TestAddressMistakesAreRefusedWithoutBeingEchoed(t *testing.T) {
 			recorder.Install(t)
 
 			foundation.Run("test", func(f *foundation.F) {
+				f.Config().Set()
+
 				server(f, hello, opts...)
-			}, foundation.WithConfigProviders())
+			})
 
 			if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 				t.Fatalf("exit codes = %v", codes)
@@ -1025,12 +1031,14 @@ func dryRunServer(t *testing.T, vars map[string]string, opts ...opt) (codes []in
 	ln.Close()
 
 	foundation.Run("test", func(f *foundation.F) {
+		f.Config().Set(env.New(env.WithMap(vars)))
+
 		server(f, http.NotFoundHandler(), append([]opt{withAddr(addr)}, opts...)...)
 
 		for range f.Probes().Seq() {
 			probes++
 		}
-	}, foundation.WithDryRun(true), foundation.WithConfigProviders(env.New(env.WithMap(vars))))
+	}, foundation.WithDryRun(true))
 
 	return exit.Codes(), recorder, addr, probes
 }
@@ -1440,11 +1448,13 @@ func TestAServerWithNoAddressFailsStartup(t *testing.T) {
 	recorder.Install(t)
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Set()
+
 		// So that a server that does start can't hang the test.
 		time.AfterFunc(time.Second, func() { f.Shutdown("watchdog") })
 
 		transporthttp.Server(f, hello)
-	}, foundation.WithConfigProviders())
+	})
 
 	if codes := exit.Codes(); !slices.Equal(codes, []int{1}) {
 		t.Fatalf("exit codes = %v, want [1]", codes)

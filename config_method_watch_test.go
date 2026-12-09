@@ -326,21 +326,12 @@ func TestLoadingAFileThatAsksToRestartNeedsItToBeAdded(t *testing.T) {
 }
 
 // A provider with a trigger that is not given to Add or Set would never be
-// watched, so it is refused: given to Run, or only to Load.
+// watched, so it is refused when it is only given to Load.
 func TestATriggerThatNothingWouldStartIsRefused(t *testing.T) {
 	provider := func() *triggered {
 		manual, _ := watch.Manual()
 
 		return &triggered{remoteFake: remoteP("remote", &recorder{}), trigger: manual}
-	}
-
-	ran := false
-
-	runConfig(t, func(*foundation.F) { ran = true }, foundation.WithRemoteConfig(provider())).
-		refused(t, "provider 1", "restart trigger", "Add")
-
-	if ran {
-		t.Error("the root function ran")
 	}
 
 	runConfig(t, func(f *foundation.F) {
