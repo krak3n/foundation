@@ -25,7 +25,7 @@ func (root *F) loadModes(f *F) {
 
 	var m modes
 
-	f.Load(&m, root.flags)
+	f.Config().Load(&m, root.flags)
 
 	_, helpAsked, err := root.flags.Help()
 	if err != nil {

@@ -198,7 +198,7 @@ func ServerFunc(handler http.Handler, opts ...ServerOption) foundation.Func {
 			serverOptions(opts).applyServerConfig(&cfg)
 			settleListener(&cfg)
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			ServerWithConfig(f, cfg, handler)
 		})
