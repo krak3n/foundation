@@ -248,9 +248,12 @@ type Config struct {
 YAML is a separate module, `go.krak3n.dev/foundation/config/yaml`, so that the core keeps no dependencies (the parser is `go.yaml.in/yaml/v3`, used only to build a tree of nodes; no value is ever decoded by it). It reads names exactly as the JSON provider does, one nested mapping per key of the path, matched case-insensitively, and a field is read by its `yaml` tag or else its [`config` name](#naming-a-field-once-the-config-tag) (`yaml:"-"` skips it, `yaml:",omitempty"` takes the common name). Nothing needs a `yaml` tag.
 
 ```go
-foundation.Run("foo", run,
-	foundation.WithDocumentConfig(yaml.File("config.yaml")),
-)
+foundation.Run("foo", func(f *foundation.F) {
+	f.Config().Strict()
+	f.Config().Add(yaml.File("config.yaml"))
+
+	run(f)
+})
 ```
 
 ```yaml
@@ -260,7 +263,7 @@ foo:
       addr: ":8080"
 ```
 
-It is not in the defaults: you choose it with `WithDocumentConfig`, and the environment and flags layers are untouched. `yaml.FileFromEnv("SHOP_CONFIG")` lets the operator choose the file, still read as YAML. See `config/yaml/example`.
+It is not in the defaults: the root function adds it with `f.Config().Add` (see [choosing providers in the root function](#choosing-providers-in-the-root-function)), which puts it in the document layer, and the environment and flags layers are untouched. `yaml.FileFromEnv("SHOP_CONFIG")` lets the operator choose the file, still read as YAML. See `config/yaml/example`.
 
 A configuration file is untrusted input (a ConfigMap, a template, a pull request), so the provider accepts a **strict subset** of YAML, and refuses the rest as a whole, wherever it is in the file, even in parts nothing reads:
 
