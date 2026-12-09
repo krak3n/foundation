@@ -5,6 +5,9 @@
 *.so
 *.dylib
 
+# A built example, from go build in its directory
+/examples/**/main
+
 # Test
 __pycache__/
 *.test
