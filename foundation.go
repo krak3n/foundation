@@ -120,29 +120,17 @@ type runState struct {
 	// watchers counts the watchers started on this instance ([F.Watch]).
 	watchers atomic.Int32
 
-	// providers are the config providers used by [F.Load]. providersSet records that
-	// [WithConfigProviders] chose them, so the defaults aren't applied on top.
-	providers    []config.Provider
-	providersSet bool
+	// providers are the config providers used by [Config.Load].
+	providers []config.Provider
 
 	// cfg says what the root function may still change of them ([F.Config]).
 	cfg configState
 
-	// layerOps are the layer options in the order they were given, applied on top
-	// of the default layers when the options are all known; layerUsed records that
-	// one was used, even a mistaken one, and optionErrs are the mistakes. See
-	// [F.chooseProviders].
-	layerOps   []func(*layers)
-	layerUsed  bool
+	// optionErrs are the mistakes in the options of Run, which stop startup.
 	optionErrs []error
 
-	// configWatch is what the providers asked to have watched, chosen once an
-	// instance with the providers ([F.chooseWatch]).
-	configWatch configWatch
-
 	// args are the arguments given to [WithArgs], and argsSet records that it was
-	// used, even with none. flags reads them: the provider named in
-	// [WithConfigProviders] if there is one, or one made from args.
+	// used, even with none. flags reads them.
 	args    []string
 	argsSet bool
 	flags   *flags.Provider
@@ -152,12 +140,12 @@ type runState struct {
 	helping bool
 	helpOut io.Writer
 
-	// strictConfig is set by [WithStrictConfig]: unknown configuration values
-	// fail the run once the root function returns.
+	// strictConfig is set by [Config.Strict]: unknown configuration values fail
+	// the run once the root function returns.
 	strictConfig bool
 
-	// strictIgnore are the patterns given to [WithStrictIgnore], and
-	// strictIgnored what they compiled to.
+	// strictIgnore are the patterns given to [Config.Strict], and strictIgnored
+	// what they compiled to.
 	strictIgnore  []string
 	strictIgnored *ignore.Matcher
 
@@ -217,42 +205,17 @@ func Run(name string, fn Func, opts ...Option) {
 func (root *F) instance(fn Func) bool {
 	defer root.cancel()
 
-	// Mistakes in how configuration was chosen stop startup, before anything is
-	// read or started, as running on configuration the program didn't mean is
-	// worse than not running.
+	// Mistakes in the options of Run stop startup, before anything is read or
+	// started, as running on a program that isn't the one meant is worse than not
+	// running.
 	optionsErr := root.chooseProviders()
-	if optionsErr == nil {
-		optionsErr = root.chooseWatch()
-	}
-
-	var problems []error
 
 	if optionsErr != nil {
-		problems = append(problems, fmt.Errorf("invalid configuration options: %w", optionsErr))
-	}
-
-	// A pattern that is wrong stops startup, whether or not strict mode is on:
-	// quietly ignoring nothing, or too much, is what it must not do.
-	if len(root.strictIgnore) > 0 {
-		matcher, err := ignore.Compile(root.strictIgnore)
-		if err != nil {
-			problems = append(problems, fmt.Errorf("invalid WithStrictIgnore: %w", err))
-		}
-
-		root.strictIgnored = matcher
-	}
-
-	// Every mistake is said at once, so that fixing one is not what shows the next.
-	if len(problems) > 0 {
-		failure := joinMistakes(problems...)
+		failure := fmt.Errorf("invalid configuration options: %w", optionsErr)
 
 		fn = func(f *F) {
 			f.Fail(failure)
 		}
-	}
-
-	if optionsErr == nil && root.configWatch.asked {
-		fn = root.watchConfig(fn)
 	}
 
 	// Always, as the root function can turn strict mode on ([Config.Strict]).

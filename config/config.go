@@ -80,7 +80,7 @@ type Checker interface {
 }
 
 // A Validator is a configuration struct that can check itself. After
-// [go.krak3n.dev/foundation.F.Load] has loaded it, and found no other problems,
+// [go.krak3n.dev/foundation.Config.Load] has loaded it, and found no other problems,
 // it calls Validate, so rules that span fields (a TLS key that needs its
 // certificate, a port that must be above 1024) live next to the struct.
 //
@@ -119,7 +119,7 @@ type FieldKey struct {
 // A Describer is a [Provider] that can say where it would look for each field of
 // a struct, without looking: which environment variables a service reads, or
 // which keys in its file. That is for documentation and tests, and it lets
-// [go.krak3n.dev/foundation.F.Load] name the key to set when a required field is
+// [go.krak3n.dev/foundation.Config.Load] name the key to set when a required field is
 // missing.
 //
 // Describe lists the fields of dst, a non-nil pointer to a struct, that the
@@ -143,7 +143,7 @@ type Describer interface {
 // A FileBacked is a [Provider] that can read the value of a field from a file
 // instead of from the source itself, as the env provider does for a field with
 // the file option (Docker and Kubernetes secrets). What such a file holds is a
-// secret to be used as it is, so [go.krak3n.dev/foundation.F.Load] refuses to
+// secret to be used as it is, so [go.krak3n.dev/foundation.Config.Load] refuses to
 // expand ${NAME} references in those fields, whichever provider reads them.
 //
 // FileFields lists the Go names of the fields of dst, a non-nil pointer to a

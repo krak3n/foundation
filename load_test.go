@@ -267,7 +267,7 @@ func TestLoadErrorFailsTheFunction(t *testing.T) {
 }
 
 // Providers are chosen per run, and the env provider can read from anywhere, so
-// tests of code that uses f.Load need neither t.Setenv nor a shared process
+// tests of code that uses f.Config().Load need neither t.Setenv nor a shared process
 // environment, and can run in parallel.
 func TestLoadWithAnInjectedEnvironment(t *testing.T) {
 	for _, name := range []string{"a", "b", "c", "d"} {

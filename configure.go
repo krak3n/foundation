@@ -34,9 +34,81 @@ func (f *F) Config() *Config {
 	return &Config{f: f}
 }
 
-// Load populates dst from the providers, as [F.Load] does.
+// Load populates dst, a pointer to a struct, from configuration providers,
+// looking up values by the hierarchical path of f. Fields no provider has a
+// value for are left as they are, so set defaults on dst before calling Load.
+//
+// Providers are applied in order and later ones override earlier ones. With no
+// providers given Load uses the program's: environment variables by default (and
+// flags with [WithArgs]), with what [Config.Add] and [Config.Set] chose. Passing
+// providers uses only those, and they are not part of the program's configuration:
+// strict mode does not check them, and one that asks to restart the program is
+// refused. Nil providers are skipped.
+//
+// Fields tagged `config:"expand"`, which must be strings, are templates: any
+// ${NAME} in a value a provider supplied is replaced with the variable NAME, or
+// ${NAME:-default} with its default if it is unset or empty, and $$ is a literal
+// $. A variable that is unset and has no default is a problem. Values are read
+// from the process environment, or the function given to [WithLookupEnv]. Only
+// values supplied by providers are expanded, not defaults set on dst, and a value
+// is never expanded twice: what a variable holds is not scanned again.
+//
+// Fields tagged `config:"required"` must hold a value once the providers have
+// run, whether from a provider or a default set beforehand; zero, an empty
+// string, a nil pointer and an empty slice or map count as not set, so use a
+// pointer for a field that can be explicitly zero. Then, if dst implements
+// [config.Validator] and there have been no problems, its Validate is called.
+//
+// Every provider runs, even after one has failed, so that all the problems are
+// found in one go. If there were any, Load logs each one as an error, with the
+// provider, field and key where the provider says them, and then f fails via
+// [F.Fail].
 func (c *Config) Load(dst any, providers ...config.Provider) {
-	c.f.Load(dst, providers...)
+	f := c.f
+
+	if len(providers) == 0 {
+		// Checked when the options were applied: none of these is nil.
+		providers = f.root.sharedProviders(true)
+	} else {
+		// A nil provider, a nil pointer inside the interface too, is skipped. This is
+		// the one place one can get in, so nothing below looks for it.
+		providers = slices.DeleteFunc(slices.Clone(providers), func(p config.Provider) bool { return nilcheck.Is(p) })
+
+		f.refuseUnwatched(providers)
+	}
+
+	if f.root.helping {
+		f.describeLoad(dst, providers)
+
+		return
+	}
+
+	// Which fields are templates, and what they hold before the providers run, so
+	// that afterwards only what a provider supplied is expanded.
+	templates := newTemplates(dst)
+	templates.refuseFileFields(f.Path(), dst, providers)
+
+	var problems []error
+
+	for _, p := range providers {
+		if err := p.Unmarshal(f.Path(), dst); err != nil {
+			problems = flatten(problems, err)
+		}
+	}
+
+	problems = append(problems, templates.expand(f.root.lookupEnv, problems)...)
+
+	problems = append(problems, requiredProblems(f.Path(), dst, providers, problems)...)
+
+	// Rules about the whole struct make no sense while parts of it are missing
+	// or wrong.
+	if v, ok := dst.(config.Validator); ok && len(problems) == 0 {
+		if err := v.Validate(); err != nil {
+			problems = flatten(problems, err)
+		}
+	}
+
+	f.failOnProblems(problems)
 }
 
 // Add adds providers to the program's configuration, each to the layer it says it
@@ -59,7 +131,7 @@ func (c *Config) Load(dst any, providers ...config.Provider) {
 //
 // It fails the program to give no provider, a nil one, one with no layer or with
 // two, one that was already given, or the same file twice, and to call Add after
-// [Config.Set] or with [WithConfigProviders], which has no layers.
+// [Config.Set].
 func (c *Config) Add(providers ...config.Provider) {
 	if err := c.f.addProviders(providers); err != nil {
 		c.f.Fail(fmt.Errorf("Config().Add: %w", err))
@@ -67,8 +139,8 @@ func (c *Config) Add(providers ...config.Provider) {
 }
 
 // Set replaces the program's configuration with providers, read in the order they
-// are given, later ones winning. They need no layer, and what the options of [Run]
-// chose is dropped, except the command line, which stays on top. With none, only
+// are given, later ones winning. They need no layer, and the defaults (the
+// environment) are dropped, except the command line, which stays on top. With none, only
 // the command line is read. What they ask to have watched is watched, as for
 // [Config.Add].
 //
@@ -80,10 +152,38 @@ func (c *Config) Set(providers ...config.Provider) {
 	}
 }
 
-// Strict makes a value that nothing asked for, which is usually a typo, fail the
-// program when the root function returns, as [WithStrictConfig] does. It can only
-// turn the check on. ignored are patterns for keys that are not typos, as for
-// [WithStrictIgnore]; each call adds to them.
+// Strict makes a configuration value that nothing asked for a failure, which
+// catches a misspelt environment variable such as APP_ADRR that would otherwise be
+// silently ignored.
+//
+// When the root function returns, each provider of the program that can check (see
+// [config.Checker]) is asked for the values it holds under the root's name that no
+// [Config.Load] asked for. Only the providers of the program are checked: one given
+// straight to [Config.Load] is a narrower, deliberate use, and is not. Each is
+// logged as an error and the run fails. The check is skipped if the run is already
+// failing or shutting down. The end of the root function is treated as the end of
+// startup, so every function must load its configuration before then: before it
+// calls [F.Parallel], as the built in components do.
+//
+// ignored are patterns for keys that are not typos, such as "_comment" keys in a
+// JSON document, or variables that share the root's prefix but belong to another
+// program. A pattern is matched against the whole key as it is reported,
+// "SVC_LEGACY_FLAG" for a variable and "svc.http._comment" for a path in a
+// document, and "*" stands for any run of characters, so "SVC_LEGACY_*" covers every
+// such variable and "*._comment" a comment at any depth. Nothing else is special,
+// and matching is case sensitive: a pattern that doesn't match reports more, never
+// less. An object in a document is reported once, so ignoring it ignores what is
+// inside it. Only a key reported as not recognised can be ignored; a value that is
+// wrong, or a file that can't be read, is reported whatever the patterns say. What
+// was ignored is not hidden: one line at the end of startup says which patterns are
+// in force and how many keys they covered, and each key is logged at debug level.
+//
+// The patterns are part of the program, not of its configuration, so nobody who can
+// change the environment or a file can add to them. A pattern that is empty, or only
+// stars, or has control characters or invalid UTF-8, or is longer than 256 bytes,
+// or more than 64 patterns in all, fails the program, and the reason names its
+// position and never the pattern. Each call adds to the patterns, and strict mode
+// can only be turned on.
 func (c *Config) Strict(ignored ...string) {
 	if err := c.f.strict(ignored); err != nil {
 		c.f.Fail(fmt.Errorf("Config().Strict: %w", err))
@@ -98,8 +198,7 @@ type configState struct {
 	// mu guards the providers and everything below.
 	mu sync.Mutex
 
-	// layers is what the providers are made of, nil when they are not made of
-	// layers ([WithConfigProviders]).
+	// layers is what the providers are made of.
 	layers *layers
 
 	added, set       bool
@@ -170,8 +269,6 @@ func (f *F) addProviders(providers []config.Provider) error {
 	switch {
 	case f.cfg.set:
 		return errors.New("Set replaced the providers, so there is nothing for Add to add to")
-	case f.cfg.layers == nil:
-		return errors.New("WithConfigProviders was used, which has no layers to add to")
 	case len(providers) == 0:
 		return errors.New("no providers given")
 	}
@@ -247,13 +344,8 @@ func (f *F) setProviders(providers []config.Provider) error {
 	list := slices.Clone(providers)
 
 	// The command line stays on top: it was read before the root function ran.
-	switch {
-	case f.cfg.layers != nil:
-		for _, p := range f.cfg.layers.command {
-			list = append(list, p)
-		}
-	case f.flags != nil:
-		list = append(list, f.flags)
+	for _, p := range f.cfg.layers.command {
+		list = append(list, p)
 	}
 
 	return f.commit(list, func() { f.cfg.set = true })

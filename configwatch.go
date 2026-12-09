@@ -33,32 +33,6 @@ type configWatch struct {
 	asked bool
 }
 
-// chooseWatch looks at the providers the options of Run chose for what is to be
-// watched and checks it. A provider with a restart trigger of its own is refused,
-// as only [Config.Add] and [Config.Set] start one.
-func (root *F) chooseWatch() error {
-	w, err := restartsOf(root.providers)
-	if err != nil {
-		return err
-	}
-
-	for i, p := range root.providers {
-		t, err := restartTrigger(p, root.Path())
-		if err != nil {
-			return fmt.Errorf("provider %d: %w", i+1, err)
-		}
-
-		if t != nil {
-			return fmt.Errorf("provider %d has a restart trigger, which only f.Config().Add or Set starts: give it to one of them", i+1)
-		}
-	}
-
-	root.configWatch = w
-	root.cfg.sources = len(w.sources)
-
-	return nil
-}
-
 // restartsOf asks the providers what is to be watched and checks it. The reasons it
 // gives are fixed: what a provider said is never in them, since it may be a path
 // that came from the environment.
@@ -202,16 +176,6 @@ func trigger(s config.Source) watch.Trigger {
 		watch.WithExtensions(exts...),
 		watch.WithFilter(func(name string) bool { return confdir.Match(name, exts...) }),
 	)...)
-}
-
-// watchConfig wraps the root function so that what the providers asked to have
-// watched is, before it runs: nothing it loads can then change without being seen.
-func (root *F) watchConfig(setup Func) Func {
-	return func(f *F) {
-		f.watchSources(root.configWatch)
-
-		setup(f)
-	}
 }
 
 // watchSources starts the watch of the files and directories that were asked for.
