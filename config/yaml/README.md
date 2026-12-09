@@ -33,17 +33,19 @@ type Config struct {
 
 func main() {
 	foundation.Run("shop", func(f *foundation.F) {
+		// The operator chooses the file by naming it in SHOP_CONFIG, and it must exist.
+		f.Config().Add(yaml.FileFromEnv("SHOP_CONFIG", config.WithRequired()))
+
 		f.Run("api", func(f *foundation.F) {
 			// These are the defaults: the file changes them, and the environment
 			// (SHOP_API_ADDR) wins over the file.
 			cfg := Config{Addr: "127.0.0.1:8080", Timeout: 30 * time.Second}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			f.Log().Info("loaded", slog.String("addr", cfg.Addr), slog.Duration("timeout", cfg.Timeout))
 		})
-		// The operator chooses the file by naming it in SHOP_CONFIG, and it must exist.
-	}, foundation.WithDocumentConfig(yaml.FileFromEnv("SHOP_CONFIG", config.WithRequired())))
+	})
 }
 ```
 
@@ -65,7 +67,7 @@ SHOP_CONFIG="$PWD/config.yaml" SHOP_API_ADDR=127.0.0.1:7070 go run .   # addr 12
 
 ## Choosing the file
 
-YAML is not in the defaults. You add it to the document layer with `foundation.WithDocumentConfig`, and the environment and flags layers still sit above it.
+YAML is not in the defaults. You add it in the root function with `f.Config().Add`, which puts it in the document layer, and the environment and flags layers still sit above it. Add it before anything loads, and before the root function returns.
 
 - `yaml.File("/etc/shop/config.yaml")` reads the path you give. Prefer an absolute one: a relative path depends on where the program starts, which may be somewhere someone else can write. An empty path is an error, never a file that is skipped.
 - `yaml.FileFromEnv("SHOP_CONFIG")` reads the file whose path is in the variable you name, so the operator chooses it. With `config.WithRequired()` an unset variable or a missing file stops startup. Errors say `$SHOP_CONFIG`, never the path.

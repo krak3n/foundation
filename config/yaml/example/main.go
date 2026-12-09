@@ -7,8 +7,8 @@
 //
 // The YAML provider is a module of its own, go.krak3n.dev/foundation/config/yaml,
 // so that the core has no dependencies: a program that wants YAML names it with
-// foundation.WithDocumentConfig, which adds it to the document layer (empty by
-// default), and one that doesn't never imports it. The environment and flags
+// f.Config().Add in the root function, which puts it in the document layer (empty
+// by default), and one that doesn't never imports it. The environment and flags
 // layers are untouched, so the environment still wins over the file. To let the
 // operator choose the file, use yaml.FileFromEnv("SHOP_CONFIG").
 //
@@ -16,8 +16,8 @@
 // file is read as a subset of YAML that says what it means: anchors, aliases,
 // merge keys, tags and more than one document are errors, a key that appears
 // twice is an error, and every scalar is the text as written (see the package
-// documentation). WithStrictConfig turns a key nothing reads, such as a typo, into
-// an error.
+// documentation). f.Config().Strict() turns a key nothing reads, such as a typo,
+// into an error.
 package main
 
 import (
@@ -43,10 +43,13 @@ type Config struct {
 
 func main() {
 	foundation.Run("shop", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Add(yaml.File("config.yaml"))
+
 		f.Run("api", func(f *foundation.F) {
 			cfg := Config{Addr: ":8080", Timeout: 30 * time.Second}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			f.Log().Info("loaded",
 				slog.String("addr", cfg.Addr),
@@ -57,8 +60,5 @@ func main() {
 				slog.String("cert_file", cfg.TLS.CertFile),
 			)
 		})
-	},
-		foundation.WithDocumentConfig(yaml.File("config.yaml")),
-		foundation.WithStrictConfig(),
-	)
+	})
 }

@@ -94,10 +94,24 @@ func run() error {
 	vars := map[string]string{"SHOP_API_ADDR": ":9090"}
 
 	foundation.Run("shop", func(f *foundation.F) {
+		// Strict mode checks every file of the directory, so a typo in any of them
+		// is reported with its name.
+		f.Config().Strict()
+
+		// Set names the whole list, lowest first, and the environment is in it
+		// because Set drops the default one. A real service uses Add for its files
+		// and keeps the process environment; a map here keeps the example from
+		// depending on yours.
+		f.Config().Set(
+			yaml.Dir(confd),
+			yaml.FileFromEnv("SHOP_CONFIG"),
+			env.New(env.WithMap(vars)),
+		)
+
 		f.Run("api", func(f *foundation.F) {
 			cfg := Config{}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// addr comes from the environment (the top), workers from 10-site.yml,
 			// region from the file SHOP_CONFIG names, and debug from that file too,
@@ -109,20 +123,7 @@ func run() error {
 				slog.Bool("debug", cfg.Debug),
 			)
 		})
-	},
-		foundation.WithDocumentConfig(
-			yaml.Dir(confd),
-			yaml.FileFromEnv("SHOP_CONFIG"),
-		),
-
-		// A real service uses the process environment, which is the default; a map
-		// keeps the example from depending on yours.
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(vars))),
-
-		// Strict mode checks every file of the directory, so a typo in any of them is
-		// reported with its name.
-		foundation.WithStrictConfig(),
-	)
+	})
 
 	return nil
 }
