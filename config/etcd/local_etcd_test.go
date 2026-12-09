@@ -131,7 +131,7 @@ func TestTheProgramOpensNoListenerAndHoldsNoSecret(t *testing.T) {
 		}
 	}
 
-	for _, need := range []string{"etcd.New", "WithRemoteConfig", "WithStrictConfig", "WithArgs", "Trigger"} {
+	for _, need := range []string{"etcd.New", "f.Config().Add", "f.Config().Strict", "WithArgs", "WithRestartOnChange"} {
 		if !strings.Contains(src, need) {
 			t.Errorf("example/main.go does not use %q", need)
 		}

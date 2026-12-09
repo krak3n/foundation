@@ -41,7 +41,7 @@ func started(t *testing.T, s *etcdtest.Server, prefix string, root ...string) (<
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	ch, err := etcd.New(prefix, etcd.WithClient(s.Client(t))).Trigger(path(root)).Watch(ctx)
+	ch, err := etcd.New(t, prefix, etcd.WithClient(s.Client(t))).Trigger(path(root)).Watch(ctx)
 	if err != nil {
 		t.Fatalf("Watch: %v", err)
 	}

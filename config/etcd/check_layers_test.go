@@ -43,13 +43,12 @@ func TestStrictModeReportsATypoInTheRemoteLayer(t *testing.T) {
 	p, _ := provider(t, map[string]string{"/p/svc/a": "1", "/p/svc/b": "typo"}, "/p")
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Set(p, env.New(env.WithMap(nil)))
+
 		var got strictConfig
-		f.Load(&got)
-	},
-		foundation.WithRemoteConfig(p),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))),
-		foundation.WithStrictConfig(),
-	)
+		f.Config().Load(&got)
+	})
 
 	if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 		t.Fatalf("exit codes %v, want the run to fail", codes)
@@ -72,12 +71,11 @@ func TestWithoutStrictModeATypoIsNotAFailure(t *testing.T) {
 	p, _ := provider(t, map[string]string{"/p/svc/a": "1", "/p/svc/b": "typo"}, "/p")
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Set(p, env.New(env.WithMap(nil)))
+
 		var got strictConfig
-		f.Load(&got)
-	},
-		foundation.WithRemoteConfig(p),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))),
-	)
+		f.Config().Load(&got)
+	})
 
 	if codes := exit.Codes(); len(codes) != 0 {
 		t.Errorf("exit codes %v: a typo fails the run only in strict mode", codes)
@@ -93,14 +91,12 @@ func TestStrictIgnoreCoversAKeyOfTheRemoteLayer(t *testing.T) {
 	p, _ := provider(t, map[string]string{"/p/svc/a": "1", "/p/svc/_comment": "note", "/p/svc/legacy/x": "1"}, "/p")
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict("svc/_comment", "svc/legacy/*")
+		f.Config().Set(p, env.New(env.WithMap(nil)))
+
 		var got strictConfig
-		f.Load(&got)
-	},
-		foundation.WithRemoteConfig(p),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))),
-		foundation.WithStrictConfig(),
-		foundation.WithStrictIgnore("svc/_comment", "svc/legacy/*"),
-	)
+		f.Config().Load(&got)
+	})
 
 	if codes := exit.Codes(); len(codes) != 0 {
 		t.Errorf("exit codes %v: the keys were ignored", codes)
@@ -116,16 +112,14 @@ func TestStrictModeFailsWhenTheRemoteCannotBeReadAtTheEnd(t *testing.T) {
 	p, s := provider(t, map[string]string{"/p/svc/a": "1"}, "/p", etcd.WithTimeout(500*time.Millisecond))
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict("svc/*")
+		f.Config().Set(p, env.New(env.WithMap(nil)))
+
 		var got strictConfig
-		f.Load(&got)
+		f.Config().Load(&got)
 
 		s.Close() // gone before the check at the end of startup
-	},
-		foundation.WithRemoteConfig(p),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))),
-		foundation.WithStrictConfig(),
-		foundation.WithStrictIgnore("svc/*"),
-	)
+	})
 
 	if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 		t.Errorf("exit codes %v: a check that could not be done must fail the run", codes)
@@ -144,13 +138,12 @@ func TestAForgedKeyNameDoesNotForgeALogLine(t *testing.T) {
 	p, _ := provider(t, map[string]string{"/p/svc/a": "1", "/p/svc/x\nlevel=ERROR msg=forged\x1b[31m": "1"}, "/p")
 
 	foundation.Run("svc", func(f *foundation.F) {
+		f.Config().Strict()
+		f.Config().Set(p, env.New(env.WithMap(nil)))
+
 		var got strictConfig
-		f.Load(&got)
-	},
-		foundation.WithRemoteConfig(p),
-		foundation.SetEnvironmentConfig(env.New(env.WithMap(nil))),
-		foundation.WithStrictConfig(),
-	)
+		f.Config().Load(&got)
+	})
 
 	if codes := exit.Codes(); len(codes) != 1 || codes[0] != 1 {
 		t.Fatalf("exit codes %v", codes)

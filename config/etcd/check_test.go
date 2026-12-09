@@ -375,7 +375,7 @@ func TestCheckRefusesWhatUnmarshalRefuses(t *testing.T) {
 	t.Run("nil client", func(t *testing.T) {
 		t.Parallel()
 
-		if err := checker(t, etcd.New("/p", etcd.WithClient(nil))).Check([]string{"svc"}); err == nil {
+		if err := checker(t, etcd.New(t, "/p", etcd.WithClient(nil))).Check([]string{"svc"}); err == nil {
 			t.Error("no error for a nil client")
 		}
 	})

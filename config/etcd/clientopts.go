@@ -101,7 +101,8 @@ func WithClient(c *clientv3.Client) Option {
 // client given with [WithClient]. It is safe to call more than once and at any
 // time; after it the provider fails to read, check or watch, and never connects
 // again. A watch that is already running is not ended by it: it reports the watch as
-// lost and ends when its context does. Close it when the program ends.
+// lost and ends when its context does. A provider made with [New] is closed when the
+// function that made it stops, so a program calls Close only to close sooner.
 func (p *Provider) Close() error {
 	p.clientMu.Lock()
 	defer p.clientMu.Unlock()

@@ -132,7 +132,7 @@ func TestWhatHappenedBeforeItStartedIsNotAnEventAndWhatHappensAfterIsNotMissed(t
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	ch, err := etcd.New("/p", etcd.WithClient(s.Client(t))).Trigger(path{"svc"}).Watch(ctx)
+	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Trigger(path{"svc"}).Watch(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestItWatchesTheRangeThatCheckReads(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New("/p", etcd.WithClient(s.Client(t)))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -285,7 +285,7 @@ func TestTwoTriggersAreIndependent(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New("/p", etcd.WithClient(s.Client(t)))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)))
 
 	ctxA, cancelA := context.WithCancel(context.Background())
 	defer cancelA()
@@ -324,7 +324,7 @@ func TestACancelledContextStartsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	ch, err := etcd.New("/p", etcd.WithClient(s.Client(t))).Trigger(path{"svc"}).Watch(ctx)
+	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Trigger(path{"svc"}).Watch(ctx)
 	if err == nil {
 		// Closed straight away is also an answer.
 		if _, ok := <-ch; ok {
@@ -340,7 +340,7 @@ func TestAnUnreachableClusterIsAnErrorAndLeavesNothingRunning(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New("/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
 
 	s.Close()
 
@@ -372,7 +372,7 @@ func TestTheProvidersTimeoutBoundsTheBaseline(t *testing.T) {
 
 		return nil, ctx.Err()
 	}}))
-	p := etcd.New("/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
 
 	start := time.Now()
 

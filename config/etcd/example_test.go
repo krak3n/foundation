@@ -17,8 +17,9 @@ func ExampleProvider_Describe() {
 		Timeout time.Duration `config:"timeout"`
 	}
 
-	// A provider that is only asked where it would look needs no client.
-	p := etcd.New("/config")
+	// A provider that is only asked where it would look needs no client. A program
+	// gives New the f of its root function; here nothing is run, and nothing opened.
+	p := etcd.New(noCleanup{}, "/config")
 
 	keys, err := p.Describe([]string{"shop", "api"}, &Config{})
 	if err != nil {
@@ -56,23 +57,26 @@ func ExampleDial_refusals() {
 	// etcd: invalid endpoint 1: it has a character that is not allowed in a host and port
 }
 
-// A program gives the remote layer its endpoints and TLS (the provider makes the
-// client, and Close ends it), and turns on strict mode so that a misspelt key in etcd
-// stops startup. It is compiled, not run, as it needs a cluster; example/main.go is
-// the whole program.
+// A program makes the provider in its root function and adds it with f.Config().Add:
+// the provider closes its client when the function stops, and strict mode makes a
+// misspelt key in etcd stop startup. It is compiled, not run, as it needs a cluster;
+// example/main.go is the whole program.
 func ExampleProvider_Check() {
-	remote := etcd.New("/config",
-		etcd.WithEndpoints("etcd.internal:2379"),
-		etcd.WithTLS(&tls.Config{MinVersion: tls.VersionTLS13}),
-	)
-
-	defer func() { _ = remote.Close() }()
-
 	foundation.Run("shop", func(f *foundation.F) {
-		// f.Load reads /config/shop/<function>/<field> from etcd, and the end of
-		// the root function checks that nothing under /config/shop/ was left unread.
-	},
-		foundation.WithRemoteConfig(remote),
-		foundation.WithStrictConfig(),
-	)
+		f.Config().Strict()
+		f.Config().Add(etcd.New(f, "/config",
+			etcd.WithEndpoints("etcd.internal:2379"),
+			etcd.WithTLS(&tls.Config{MinVersion: tls.VersionTLS13}),
+			etcd.WithRestartOnChange(),
+		))
+
+		// f.Config().Load reads /config/shop/<function>/<field> from etcd, and the
+		// end of the root function checks that nothing under /config/shop/ was left
+		// unread.
+	})
 }
+
+// noCleanup is the f of an example that is not run in a program.
+type noCleanup struct{}
+
+func (noCleanup) Cleanup(func()) {}

@@ -271,7 +271,7 @@ func TestAClientWithNoConnectionIsRefusedAsSuch(t *testing.T) {
 
 	c := clientv3.NewCtxClient(context.Background())
 
-	_, err := etcd.New("/p", etcd.WithClient(c)).Trigger(pathOf{"svc"}).Watch(context.Background())
+	_, err := etcd.New(t, "/p", etcd.WithClient(c)).Trigger(pathOf{"svc"}).Watch(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "no connection") {
 		t.Errorf("err = %v", err)
 	}

@@ -38,22 +38,26 @@ type Config struct {
 }
 
 func main() {
-	// Plain text, to an etcd on this machine only: Dial refuses anything else.
-	remote := etcd.New("/config", etcd.WithEndpoints(os.Getenv("ETCD_HOST")), etcd.WithPlaintext())
-	defer func() { _ = remote.Close() }()
-
 	foundation.Run("shop", func(f *foundation.F) {
 		// Started first, so stopped last: Ctrl-C ends the program.
 		interrupt.Signals(f)
 
-		// Before anything is loaded, so that no change is missed.
-		f.Watch(remote.Trigger(f))
+		// A key in etcd that nothing reads is a mistake.
+		f.Config().Strict()
+
+		// Above the defaults, below the environment. Made from f, so that it closes
+		// its own client; plain text, to an etcd on this machine only (Dial refuses
+		// anything else); and it starts the program again when a key changes.
+		f.Config().Add(etcd.New(f, "/config",
+			etcd.WithEndpoints(os.Getenv("ETCD_HOST")),
+			etcd.WithPlaintext(),
+			etcd.WithRestartOnChange()))
 
 		f.Run("api", func(f *foundation.F) {
 			// The defaults: each layer above changes them.
 			cfg := Config{Addr: "127.0.0.1:8080", Timeout: 30 * time.Second}
 
-			f.Load(&cfg)
+			f.Config().Load(&cfg)
 
 			// None of these is a secret. Don't log your own configuration.
 			f.Log().Info("loaded",
@@ -62,12 +66,6 @@ func main() {
 				slog.Duration("timeout", cfg.Timeout),
 			)
 		})
-	},
-		// Above the defaults, below the environment.
-		foundation.WithRemoteConfig(remote),
 		// The highest layer, and --dry-run.
-		foundation.WithArgs(os.Args[1:]),
-		// A key in etcd that nothing reads is a mistake.
-		foundation.WithStrictConfig(),
-	)
+	}, foundation.WithArgs(os.Args[1:]))
 }

@@ -17,7 +17,7 @@ func TestOptionsCanBeGatheredAndWritten(t *testing.T) {
 		"nested":   etcd.Options{etcd.Options{etcd.WithTimeout(time.Hour)}},
 		"function": etcd.OptionFunc(nil),
 	} {
-		_, err := etcd.New("/p", opt).Describe([]string{"svc"}, &dst)
+		_, err := etcd.New(t, "/p", opt).Describe([]string{"svc"}, &dst)
 
 		// A timeout that is refused shows that it was applied; a nil function is
 		// skipped, as a nil option is.
