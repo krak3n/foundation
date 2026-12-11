@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/krak3n/foundation/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** the json FileProvider and DirProvider no longer have RestartSources and RestartAsked. Their RestartTrigger replaces both, and json.WithRestartOnChange is new. The log line watching configuration is written once for each source that is watched, with a name attribute, and no longer once with sources and names.
+
+### Features
+
+* **config:** give the json provider a restart trigger ([b1f0956](https://github.com/krak3n/foundation/commit/b1f09569dd8bd4ca39ee2e3f2c2cf9cbeab5e0e8))
+
 ## [0.4.0](https://github.com/krak3n/foundation/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 
