@@ -204,9 +204,11 @@ func (f *F) watchSources(w configWatch) {
 		}
 	}
 
-	f.Log().Info("watching configuration",
-		slog.Int("sources", len(w.sources)),
-		slog.String("names", clipReason(strings.Join(names, ", "))))
+	// One line for each, as the triggers of the providers that start themselves
+	// say it, so the log has one shape whichever provider asked.
+	for _, name := range names {
+		f.Log().Info("watching configuration", slog.String("name", clipReason(name)))
+	}
 
 	f.Watch(watch.Any(triggers...))
 }

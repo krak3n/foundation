@@ -1,6 +1,7 @@
 package foundation
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -389,7 +390,7 @@ func (f *F) watchProviders(providers []config.Provider) error {
 		}
 
 		if t != nil {
-			triggers = append(triggers, t)
+			triggers = append(triggers, atPosition{n: i + 1, Trigger: t})
 		}
 	}
 
@@ -499,4 +500,21 @@ func restartTrigger(p config.Provider, path []string) (t watch.Trigger, err erro
 	}
 
 	return t, nil
+}
+
+// atPosition says which provider a trigger that could not start belongs to, as
+// every other mistake of Add and Set does: a trigger's reason does not know.
+type atPosition struct {
+	watch.Trigger
+
+	n int
+}
+
+func (a atPosition) Watch(ctx context.Context) (<-chan watch.Event, error) {
+	events, err := a.Trigger.Watch(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("provider %d: %w", a.n, err)
+	}
+
+	return events, nil
 }

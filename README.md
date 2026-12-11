@@ -143,7 +143,7 @@ A configuration file can restart the program when it changes. Before it stops an
 
 ```go
 foundation.Run("svc", func(f *foundation.F) {
-	f.Config().Add(json.File("/etc/svc.json", config.WithRestartOnChange()))
+	f.Config().Add(json.File("/etc/svc.json", json.WithRestartOnChange()))
 
 	// ...
 })

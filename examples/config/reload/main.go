@@ -11,10 +11,9 @@
 // rejected: an error says so and the program carries on as it was. Fix it, and the
 // fix is applied.
 //
-// The option is config.WithRestartOnChange(), given to the provider in code. The
-// framework starts one watcher for everything that asked, before the root function
-// runs, so nothing is loaded that is not also watched: there is no f.Watch call to
-// make or to forget. Nothing in the environment or the file can ask for it, and a
+// The option is json.WithRestartOnChange(), given to the provider in code. f.Config().Add
+// starts a watch for each provider that asked, before it returns, so nothing is
+// loaded that is not also watched: there is no f.Watch call to make or to forget. Nothing in the environment or the file can ask for it, and a
 // provider that did not ask is not watched.
 //
 // Try the same with the path in a variable:
@@ -34,7 +33,6 @@ import (
 	"os"
 
 	"go.krak3n.dev/foundation"
-	"go.krak3n.dev/foundation/config"
 	"go.krak3n.dev/foundation/config/json"
 	"go.krak3n.dev/foundation/interrupt"
 )
@@ -46,10 +44,10 @@ type Config struct {
 }
 
 func main() {
-	provider := json.File("config.json", config.WithRestartOnChange())
+	provider := json.File("config.json", json.WithRestartOnChange())
 
 	if len(os.Args) > 1 && os.Args[1] == "--env" {
-		provider = json.FileFromEnv("SHOP_CONFIG", config.WithRestartOnChange())
+		provider = json.FileFromEnv("SHOP_CONFIG", json.WithRestartOnChange())
 	}
 
 	foundation.Run("shop", func(f *foundation.F) {
