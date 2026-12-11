@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -580,7 +581,7 @@ func TestAnEnvironmentPathIsNeverLogged(t *testing.T) {
 		}
 
 		started := entriesNamed(recorder, "watching configuration")
-		if len(started) == 0 || !strings.Contains(started[0].attrs["names"], "$SVC_CONFIG") {
+		if len(started) == 0 || !strings.Contains(started[0].attrs["name"], "$SVC_CONFIG") {
 			t.Errorf("want the start of the watch to name the variable, got %+v", started)
 		}
 	})
@@ -604,21 +605,33 @@ func TestTheWatchSaysWhatItIsWatching(t *testing.T) {
 			f.Shutdown("done")
 		})
 
+		// One line for each provider that asked, naming what it watches, and none for
+		// the one that did not.
 		started := entriesNamed(recorder, "watching configuration")
-		if len(started) != 1 {
-			t.Fatalf("want one line, got %+v", started)
+		if len(started) != 2 {
+			t.Fatalf("want two lines, got %+v", started)
 		}
 
-		if started[0].attrs["sources"] != "2" {
-			t.Errorf("sources = %q, want 2: only the providers that asked", started[0].attrs["sources"])
+		var names []string
+		for _, l := range started {
+			names = append(names, l.attrs["name"])
+		}
+
+		slices.Sort(names)
+
+		want := []string{dir, file}
+		slices.Sort(want)
+
+		if !slices.Equal(names, want) {
+			t.Errorf("names = %q, want %q: only the providers that asked", names, want)
 		}
 	})
 }
 
 // A provider that asked, and has nothing to watch because the variable that names
-// its file isn't set, is not a mistake: there is just no file. Nothing is started,
-// and the log says so once.
-func TestAProviderWithNothingToWatchStartsNoWatch(t *testing.T) {
+// its file isn't set, is not a mistake: there is just no file. The log says so
+// once, never says it is watching, and the program ends as it would have.
+func TestAProviderWithNothingToWatchSaysSoAndCarriesOn(t *testing.T) {
 	t.Setenv("SVC_CONFIG", "")
 
 	synctest.Test(t, func(t *testing.T) {
@@ -642,7 +655,7 @@ func TestAProviderWithNothingToWatchStartsNoWatch(t *testing.T) {
 		}
 
 		if got := entriesNamed(recorder, "watching configuration"); len(got) != 0 {
-			t.Errorf("a watch was started: %+v", got)
+			t.Errorf("it said it was watching: %+v", got)
 		}
 	})
 }
@@ -947,22 +960,16 @@ func TestWhatAProviderSaysItReadsIsCheckedBeforeAnythingStarts(t *testing.T) {
 	}
 }
 
-// The limit is the limit: that many are fine.
-func TestTheMostSourcesThatCanBeWatchedIsAccepted(t *testing.T) {
+// The limit is the limit: as many watchers as an instance may have are fine, one
+// more stops startup before the root function goes on, with words that name no path.
+func TestTheMostWatchesThatCanBeStartedIsAccepted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		exit := installExit(t)
-
-		dir := t.TempDir()
-
-		sources := make([]config.Source, 64)
-		for i := range sources {
-			sources[i] = config.Source{Path: filepath.Join(dir, fmt.Sprintf("%d.json", i))}
-		}
 
 		started := false
 
 		foundation.Run("svc", func(f *foundation.F) {
-			f.Config().Add(restartDoc{sources: sources})
+			f.Config().Add(filesThatAsked(t.TempDir(), 64)...)
 
 			started = true
 
@@ -975,6 +982,55 @@ func TestTheMostSourcesThatCanBeWatchedIsAccepted(t *testing.T) {
 
 		assertExitCodes(t, exit)
 	})
+}
+
+func TestOneWatchTooManyStopsStartup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		exit := installExit(t)
+
+		recorder := foundationtest.NewLogRecorder()
+		recorder.Install(t)
+
+		dir := filepath.Join(t.TempDir(), canaryPath)
+		started := false
+
+		foundation.Run("svc", func(f *foundation.F) {
+			f.Config().Add(filesThatAsked(dir, 65)...)
+
+			started = true
+
+			f.Shutdown("done")
+		})
+
+		if started {
+			t.Error("the root function went on")
+		}
+
+		assertExitCodes(t, exit, 1)
+
+		for _, l := range loggedEntries(recorder) {
+			if strings.Contains(l.msg, canaryPath) {
+				t.Errorf("a message has the path in it: %q", l.msg)
+			}
+
+			for k, v := range l.attrs {
+				if k != "name" && strings.Contains(v, canaryPath) {
+					t.Errorf("%q has the path in %s=%q", l.msg, k, v)
+				}
+			}
+		}
+	})
+}
+
+// filesThatAsked is n providers that ask to restart, each for a file of its own.
+func filesThatAsked(dir string, n int) []config.Provider {
+	var out []config.Provider
+
+	for i := range n {
+		out = append(out, json.File(filepath.Join(dir, fmt.Sprintf("%d.json", i)), asked))
+	}
+
+	return out
 }
 
 // --- Load ---

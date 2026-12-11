@@ -112,7 +112,7 @@ foundation.Run("shop", func(f *foundation.F) {
 	interrupt.Signals(f)
 
 	f.Config().Strict("SHOP_LEGACY_*")
-	f.Config().Add(json.File("/etc/shop/config.json", config.WithRestartOnChange()))
+	f.Config().Add(json.File("/etc/shop/config.json", json.WithRestartOnChange()))
 
 	f.Run("api", func(f *foundation.F) {
 		cfg := Config{Addr: "127.0.0.1:8080"}
@@ -130,7 +130,7 @@ Call `Add`, `Set` and `Strict` on the `f` of the root function, before it return
 
 Each of these mistakes stops the program: a call from a child function, a call after the first load, no provider or a nil one for `Add`, a provider with no layer or two layers (`Add`), a command line provider, the same provider or file twice, a second `Set`, and `Set` together with `Add`.
 
-**Restart on change.** `Add` and `Set` start the watch before they return, for files with `config.WithRestartOnChange()` and for a provider with the method `RestartTrigger(path []string) watch.Trigger`. The method returns nil when there is nothing to watch. It can be called more than once, and it must not contact or start anything: only the `Watch` of the trigger does that. If a watch cannot start, the program stops and the call does not return. Give such a provider to `Add` or `Set`: the program stops if you give it to `Load` only.
+**Restart on change.** `Add` and `Set` start the watch before they return, for files with `json.WithRestartOnChange()` (`config.WithRestartOnChange()` for another format that has no option of its own yet) and for a provider with the method `RestartTrigger(path []string) watch.Trigger`. The method returns nil when there is nothing to watch. It can be called more than once, and it must not contact or start anything: only the `Watch` of the trigger does that. If a watch cannot start, the program stops and the call does not return. Give such a provider to `Add` or `Set`: the program stops if you give it to `Load` only.
 
 Each instance of a restarted program runs the root function again, so it makes these calls again.
 
@@ -277,13 +277,13 @@ The cost is that a file shared with a tool that uses anchors is refused. Looseni
 
 ## Reloading when a file changes
 
-This describes how it works today. Restart on change is planned to become one method and one option name for every provider (see [Writing a provider](#writing-a-provider)), and the program written as below will not change.
+Restart on change is one method and one option name for every provider (see [Writing a provider](#writing-a-provider)). `json` and `etcd` work that way now. `yaml` still reports what it reads as data, which the framework turns into a watch, and moves next: the program written as below does not change.
 
 A file or directory provider can ask for the program to restart when what it reads changes, with an option that every one takes:
 
 ```go
 foundation.Run("shop", func(f *foundation.F) {
-    f.Config().Add(json.File("config.json", config.WithRestartOnChange()))
+    f.Config().Add(json.File("config.json", json.WithRestartOnChange()))
 
     // ...
 })
@@ -637,8 +637,8 @@ This section is the target. Most of it is true of the providers today, and [wher
 
 - A package has either options of its own (`Option`, `OptionFunc` and `Options`, as in `env`, `flags` and `etcd`) or takes the `config.FileOption`s that every file provider shares (`json` and `yaml`). It never has both for the same thing.
 - An option is a function named `With...`. Options are applied in the order given and a nil one is skipped. An option is chosen in code and never read from the environment or from a file.
-- Restart on change is one thing for every provider, whatever it reads. The program asks for it with the option `WithRestartOnChange()` of the provider's own package (planned for `json` and `yaml`: today they take `config.WithRestartOnChange()`; `etcd.WithRestartOnChange()` exists). It is off by default and chosen in code only. A file package's function returns the shared `config.WithRestartOnChange()`, which a provider outside this module can use too.
-- A provider that can restart says so with one method, `RestartTrigger(path []string) watch.Trigger`, and no other way (planned: today only `etcd` has it). It returns nil unless it was asked, may be called more than once, and starts nothing and reads nothing: only the trigger's `Watch` does. `f.Config().Add` and `Set` ask every provider for its trigger and start it before the provider is read, so nothing is read that is not watched. A provider that was asked but has nothing to watch yet, such as a file named by a variable that is not set, gives a trigger that says so once in the log and waits (planned: the framework says it today).
+- Restart on change is one thing for every provider, whatever it reads. The program asks for it with the option `WithRestartOnChange()` of the provider's own package (`json` and `etcd` have it; planned for `yaml`, which takes `config.WithRestartOnChange()` today). It is off by default and chosen in code only. A file package's function returns the shared `config.WithRestartOnChange()`, which a provider outside this module can use too.
+- A provider that can restart says so with one method, `RestartTrigger(path []string) watch.Trigger`, and no other way (`json` and `etcd` have it; planned for `yaml`). It returns nil unless it was asked, may be called more than once, and starts nothing and reads nothing: only the trigger's `Watch` does. `f.Config().Add` and `Set` ask every provider for its trigger and start it before the provider is read, so nothing is read that is not watched. A provider that was asked but has nothing to watch yet, such as a file named by a variable that is not set, gives a trigger that says so once in the log and waits (`json` does this; planned for `yaml`, where the framework says it).
 
 **Input and output**
 
@@ -663,14 +663,14 @@ This section is the target. Most of it is true of the providers today, and [wher
 These are known, and the work to close them is planned:
 
 - `env`, `json` and `yaml` each have their own `InvalidUnmarshalError`, while `flags` and `etcd` return a plain error for a bad `dst`. They should all return one error type from `config`.
-- Restart on change has two shapes. File providers report what they read as data (`config.Restartable`, `RestartSources`, `RestartAsked`) and the framework does the watching, and they take `config.WithRestartOnChange()`. `etcd` has `RestartTrigger` and its own option, and an older `Trigger(f)` that starts a watch by hand. All of them should have `RestartTrigger` and a `WithRestartOnChange()` in their own package, and nothing else.
+- Restart on change has two shapes while `yaml` moves. `yaml` reports what it reads as data (`config.Restartable`, `RestartSources`, `RestartAsked`), the framework does the watching, and it takes `config.WithRestartOnChange()`. `etcd` has an older `Trigger(f)` that starts a watch by hand, as well as `RestartTrigger`. `json` already has `RestartTrigger` and `json.WithRestartOnChange()`. All of them should have those two and nothing else, and then `config.Restartable`, `RestartAsker` and `Source` are removed.
 - Only `etcd` has a `doc.go` and only `yaml` has a README. `env`, `json` and `flags` have neither.
 - `flags` and `etcd` export their bounds. `env`, `json` and `yaml` have none to export, because their bounds are inside the shared code.
 
 ## Design notes
 
 - **`Provider`, not `Configurator`.** The first idea was a `Configurator` interface returning a value (`Configure(dst any) any`). It became `Provider.Unmarshal(path, dst) error`: the provider gets the path so it can decide where to look, writes into the destination in place so that layering is just calling providers in order, and reports errors instead of returning a new value.
-- **Dependencies point at `foundation`.** `config`, `config/env` and `config/json` are leaves that import nothing from the module. `Provider` takes the path as a plain `[]string`, which is what `f.Path()` returns, so it needs no framework type, and `Load` is a method on `*F` rather than a function in `config`. That lets `foundation` import `config` and the two built in providers for the defaults, without an import cycle.
+- **Dependencies point at `foundation`.** `config` and `config/env` are leaves that import nothing from the module, and `config/json` imports only the leaf `watch` and the internal packages that the YAML provider shares. `Provider` takes the path as a plain `[]string`, which is what `f.Path()` returns, so it needs no framework type, and `Load` is a method on `*F` rather than a function in `config`. That lets `foundation` import `config` and the two built in providers for the defaults, without an import cycle.
 - **Defaults are plain Go values.** There is no global state: the providers are an option on `Run`.
 
 ## Not built yet
