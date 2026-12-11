@@ -18,7 +18,7 @@ func TestAWatchWithALoginComesBackAfterADisconnect(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Trigger(path{"svc"}).Watch(ctx)
+	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange()).RestartTrigger([]string{"svc"}).Watch(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

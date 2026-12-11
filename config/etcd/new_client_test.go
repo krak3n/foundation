@@ -78,7 +78,7 @@ func TestNewNeedsOnlyAPrefix(t *testing.T) {
 		Addr string `config:"addr"`
 	}
 
-	keys, err := etcd.New(t, "/p").Describe([]string{"svc"}, &dst)
+	keys, err := etcd.New(t, "/p", etcd.WithRestartOnChange()).Describe([]string{"svc"}, &dst)
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("Describe = %v, %v", keys, err)
 	}
@@ -89,7 +89,7 @@ func TestTheClientIsMadeOnFirstUseNotBefore(t *testing.T) {
 
 	addr, connections := counting(t)
 
-	p := etcd.New(t, "/p", etcd.WithEndpoints(addr), etcd.WithPlaintext(), etcd.WithTimeout(time.Second))
+	p := etcd.New(t, "/p", etcd.WithEndpoints(addr), etcd.WithPlaintext(), etcd.WithTimeout(time.Second), etcd.WithRestartOnChange())
 
 	var dst struct {
 		Addr string `config:"addr"`
@@ -121,7 +121,7 @@ func TestEndpointsAndPlaintextReachTheCluster(t *testing.T) {
 
 	s := plainFake(t, ":1")
 
-	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext())
+	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithRestartOnChange())
 	t.Cleanup(func() { _ = p.Close() })
 
 	if got, err := addrOf(p); err != nil || got != ":1" {
@@ -134,7 +134,7 @@ func TestAnEndpointWithoutPlaintextNeedsTLS(t *testing.T) {
 
 	s := plainFake(t, ":1")
 
-	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithTimeout(time.Second))
+	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithTimeout(time.Second), etcd.WithRestartOnChange())
 	t.Cleanup(func() { _ = p.Close() })
 
 	if got, err := addrOf(p); err == nil {
@@ -253,7 +253,7 @@ func TestAMistakeInTheOptionsIsAnErrorEverywhereItIsNeeded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			p := etcd.New(t, "/p", append(tc.opts, etcd.WithTimeout(time.Second))...)
+			p := etcd.New(t, "/p", append(tc.opts, etcd.WithTimeout(time.Second), etcd.WithRestartOnChange())...)
 			t.Cleanup(func() { _ = p.Close() })
 
 			if _, err := p.Describe([]string{"svc"}, &dst); err != nil {
@@ -265,7 +265,7 @@ func TestAMistakeInTheOptionsIsAnErrorEverywhereItIsNeeded(t *testing.T) {
 				"Check":     p.Check([]string{"svc"}),
 			}
 
-			_, errs["Trigger"] = p.Trigger(path{"svc"}).Watch(context.Background())
+			_, errs["Trigger"] = p.RestartTrigger([]string{"svc"}).Watch(context.Background())
 
 			for how, err := range errs {
 				if err == nil {
@@ -291,7 +291,7 @@ func TestWithClientUsesTheCallersClientAndNeverClosesIt(t *testing.T) {
 	s.Put("/p/svc/addr", ":1")
 
 	c := s.Client(t)
-	p := etcd.New(t, "/p", etcd.WithClient(c))
+	p := etcd.New(t, "/p", etcd.WithClient(c), etcd.WithRestartOnChange())
 
 	if got, err := addrOf(p); err != nil || got != ":1" {
 		t.Fatalf("read %q, %v", got, err)
@@ -318,11 +318,11 @@ func TestCloseClosesTheClientTheProviderMadeAndIsSafeToRepeat(t *testing.T) {
 	s := plainFake(t, ":1")
 
 	// Before first use there is nothing to close.
-	if err := etcd.New(t, "/p").Close(); err != nil {
+	if err := etcd.New(t, "/p", etcd.WithRestartOnChange()).Close(); err != nil {
 		t.Errorf("Close before use: %v", err)
 	}
 
-	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext())
+	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithRestartOnChange())
 
 	if _, err := addrOf(p); err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestCloseClosesTheClientTheProviderMadeAndIsSafeToRepeat(t *testing.T) {
 		t.Error("a closed provider checked")
 	}
 
-	if _, err := p.Trigger(path{"svc"}).Watch(context.Background()); err == nil {
+	if _, err := p.RestartTrigger([]string{"svc"}).Watch(context.Background()); err == nil {
 		t.Error("a closed provider watched")
 	}
 
@@ -361,7 +361,7 @@ func TestUseAndCloseAtTheSameTimeAreSafe(t *testing.T) {
 	t.Parallel()
 
 	s := plainFake(t, ":1")
-	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithTimeout(time.Second))
+	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithTimeout(time.Second), etcd.WithRestartOnChange())
 
 	var wg sync.WaitGroup
 
@@ -397,13 +397,13 @@ func TestTriggerUsesTheClientTheProviderMade(t *testing.T) {
 	t.Parallel()
 
 	s := plainFake(t, ":1")
-	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext())
+	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithRestartOnChange())
 	t.Cleanup(func() { _ = p.Close() })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	events, err := p.Trigger(path{"svc"}).Watch(ctx)
+	events, err := p.RestartTrigger([]string{"svc"}).Watch(ctx)
 	if err != nil {
 		t.Fatalf("Watch: %v", err)
 	}
@@ -431,7 +431,7 @@ func TestTheBuiltInEndpointIsLoopbackAndIsSaidOnce(t *testing.T) {
 	logs := foundationtest.NewLogRecorder()
 	logs.Install(t)
 
-	p := etcd.New(t, "/p", etcd.WithTimeout(100*time.Millisecond))
+	p := etcd.New(t, "/p", etcd.WithTimeout(100*time.Millisecond), etcd.WithRestartOnChange())
 
 	// Whatever is or is not at the default address, the use is said, once.
 	_, _ = addrOf(p)
@@ -460,7 +460,7 @@ func TestAnEndpointThatWasGivenIsNeverCalledTheDefault(t *testing.T) {
 	logs.Install(t)
 
 	s := plainFake(t, ":1")
-	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext())
+	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithRestartOnChange())
 
 	if _, err := addrOf(p); err != nil {
 		t.Fatal(err)
@@ -484,7 +484,7 @@ func TestADialLoggerOptionReachesTheClient(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithDialOptions(etcd.WithSlogLogger(log)))
+	p := etcd.New(t, "/p", etcd.WithEndpoints(s.Endpoint()), etcd.WithPlaintext(), etcd.WithDialOptions(etcd.WithSlogLogger(log)), etcd.WithRestartOnChange())
 	t.Cleanup(func() { _ = p.Close() })
 
 	if _, err := addrOf(p); err != nil {

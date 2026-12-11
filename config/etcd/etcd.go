@@ -93,7 +93,7 @@ func WithTimeout(d time.Duration) Option {
 
 // WithRestartOnChange makes the provider say when a key under its function changes,
 // so that the framework starts the program again: it is how a program asks for the
-// watch of [Provider.Trigger] without starting it by hand. It records the wish and
+// watch of [Provider.RestartTrigger]. It records the wish and
 // nothing else (New never contacts etcd); the framework asks the provider for the
 // trigger with [Provider.RestartTrigger], when the provider is given to
 // f.Config().Add or f.Config().Set, and starts it before anything is read. It

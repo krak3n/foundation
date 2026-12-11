@@ -51,8 +51,9 @@
 // added with f.Config().Add or f.Config().Set, and starts it before anything is read.
 // RestartTrigger starts and contacts nothing itself; a mistake, such as a path that
 // can't be watched or a cluster that can't be read, stops the program before it reads
-// anything. [Provider.Trigger] is the same watch for a program that starts it by hand
-// (given to f.Watch before the configuration is loaded). It says only that
+// anything. A program that is not started by foundation, or wants the keys of a
+// child function, calls [Provider.RestartTrigger] with that function's path and
+// gives the result to f.Watch before the function loads. It says only that
 // something changed, never what: the program loads afresh. It is made again from where
 // it was when the connection is lost, and the program is never stopped for it; if what
 // happened in the gap can't be known, that is a restart too. Each restart makes two
