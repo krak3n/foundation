@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/krak3n/foundation/compare/config/etcd/v0.3.1...config/etcd/v0.4.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **etcd:** Provider.Trigger is removed. Ask with WithRestartOnChange and give the provider to Config.Add or Config.Set, or call RestartTrigger with a path and give the result to f.Watch.
+
+### Features
+
+* **etcd:** take away the watch that a program starts by hand ([b70f959](https://github.com/krak3n/foundation/commit/b70f959c6a2ef64ba2a619244143803e730f7099))
+
 ## [0.3.1](https://github.com/krak3n/foundation/compare/config/etcd/v0.3.0...config/etcd/v0.3.1) (2026-12-11)
 
 
