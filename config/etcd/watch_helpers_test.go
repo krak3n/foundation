@@ -2,7 +2,6 @@ package etcd_test
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,12 +25,6 @@ const (
 // within is how long a test waits for something that must happen.
 const within = 5 * time.Second
 
-// path is what a program gives Trigger: the thing that has a path, as *foundation.F
-// does.
-type path []string
-
-func (p path) Path() []string { return slices.Clone(p) }
-
 // started starts the trigger for the function at root, under prefix, of a provider
 // for the fake, and stops it when the test ends. It returns the events and what
 // stops it.
@@ -41,7 +34,7 @@ func started(t *testing.T, s *etcdtest.Server, prefix string, root ...string) (<
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	ch, err := etcd.New(t, prefix, etcd.WithClient(s.Client(t))).Trigger(path(root)).Watch(ctx)
+	ch, err := etcd.New(t, prefix, etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange()).RestartTrigger(root).Watch(ctx)
 	if err != nil {
 		t.Fatalf("Watch: %v", err)
 	}

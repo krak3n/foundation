@@ -194,7 +194,6 @@ func TestAnFThatCannotBeUsedIsAMistakeEverywhereTheProviderIsUsed(t *testing.T) 
 			}{})
 			_, errs["Unmarshal"] = addrOf(p)
 			errs["Check"] = p.Check([]string{"svc"})
-			_, errs["Trigger"] = p.Trigger(path{"svc"}).Watch(context.Background())
 
 			trigger := p.RestartTrigger([]string{"svc"})
 			if trigger == nil {

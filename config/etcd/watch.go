@@ -18,7 +18,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.krak3n.dev/foundation/config"
-	"go.krak3n.dev/foundation/internal/nilcheck"
 	"go.krak3n.dev/foundation/watch"
 )
 
@@ -69,13 +68,21 @@ var (
 	watchCreated = 5 * time.Second
 )
 
-// Trigger returns a trigger that says when a key of the function f changes, so that
-// the program can start again and load what is there: the same range of keys that
-// [Provider.Check] reads, the prefix and the words of the path of f in lower case
-// followed by a slash. Start it before f loads anything, as foundation does for a
-// watch: f.Watch(remote.Trigger(f)). *foundation.F has the Path that it wants. The
-// path is read now and not again, and it is read for the function that is given, so
-// one made in a child function watches only the keys of that function.
+// RestartTrigger is what the framework calls for a provider that was given
+// [WithRestartOnChange] and added with f.Config().Add or f.Config().Set: it returns
+// the trigger of the keys of the function with path, to be started before anything
+// is read, or nil when the provider was not asked to restart the program. It may be
+// called more than once. It starts nothing and contacts nothing, not even to make the
+// client: everything that can fail, a path that can't be watched, a provider that
+// was closed or that was given an f it could not use (see [New]), or a cluster that
+// can't be read, is an error from the trigger's Watch,
+// which the framework turns into a failure of the program before anything is read. It
+// keeps a copy of path.
+//
+// What is watched is the range of keys that [Provider.Check] reads: the prefix and
+// the words of path in lower case, followed by a slash. A program that is not
+// started by foundation can call it itself, with the path of any function, and
+// start the trigger before that function loads anything.
 //
 // What changed is never read: a put, a delete or a key that nothing reads is the
 // same advice, "etcd configuration changed", and the program loads afresh. A watch
@@ -101,24 +108,6 @@ var (
 // of a path. The watch trusts the connection to notice that it is dead, as the client
 // of [Dial] does with its keepalive; a client made some other way should have one. If
 // the watch itself fails unexpectedly it ends, which the framework reports.
-func (p *Provider) Trigger(f interface{ Path() []string }) watch.Trigger {
-	t := &trigger{}
-
-	t.err = t.prepare(p, f)
-
-	return t
-}
-
-// RestartTrigger is what the framework calls for a provider that was given
-// [WithRestartOnChange] and added with f.Config().Add or f.Config().Set: it returns
-// the trigger of the keys of the function with path, to be started before anything
-// is read, or nil when the provider was not asked to restart the program. It may be
-// called more than once. It starts nothing and contacts nothing, not even to make the
-// client: everything that can fail, a path that can't be watched, a provider that
-// was closed or that was given an f it could not use, or a cluster that can't be
-// read, is an error from the trigger's Watch, which the framework turns into a
-// failure of the program before anything is read. It keeps a copy of path. See
-// [Provider.Trigger] for what is watched.
 func (p *Provider) RestartTrigger(path []string) watch.Trigger {
 	if p == nil || !p.restart {
 		return nil
@@ -131,21 +120,19 @@ func (p *Provider) RestartTrigger(path []string) watch.Trigger {
 // watched.
 type restartTrigger struct {
 	p    *Provider
-	path words
+	path []string
 }
 
 // Watch makes the trigger for the path and starts it.
 func (t *restartTrigger) Watch(ctx context.Context) (<-chan watch.Event, error) {
-	return t.p.Trigger(t.path).Watch(ctx)
+	w := &trigger{}
+
+	w.err = w.prepare(t.p, t.path)
+
+	return w.Watch(ctx)
 }
 
-// words is a path, for [Provider.Trigger].
-type words []string
-
-// Path returns a copy, as *foundation.F does.
-func (w words) Path() []string { return slices.Clone(w) }
-
-// A trigger is what Trigger returns.
+// A trigger is what a restartTrigger makes when it is watched.
 type trigger struct {
 	client  *clientv3.Client
 	timeout time.Duration
@@ -189,8 +176,8 @@ func (t *trigger) Watch(ctx context.Context) (<-chan watch.Event, error) {
 	return w.emitter.Events(), nil
 }
 
-// prepare checks what Trigger was given and works out the range.
-func (t *trigger) prepare(p *Provider, f interface{ Path() []string }) (err error) {
+// prepare checks what the provider and the path are and works out the range.
+func (t *trigger) prepare(p *Provider, path []string) error {
 	if p == nil {
 		return &watchError{reason: "no provider"}
 	}
@@ -204,19 +191,7 @@ func (t *trigger) prepare(p *Provider, f interface{ Path() []string }) (err erro
 		return startError(err)
 	}
 
-	if nilcheck.Is(f) {
-		return &watchError{reason: "no function to watch"}
-	}
-
-	// What gives the path is the program's, so a panic in it is a mistake and not a
-	// crash, and what it said is not repeated.
-	defer func() {
-		if recover() != nil {
-			err = &watchError{reason: "the function's path could not be read"}
-		}
-	}()
-
-	words := config.Keys(f.Path())
+	words := config.Keys(path)
 
 	switch {
 	case len(words) == 0:

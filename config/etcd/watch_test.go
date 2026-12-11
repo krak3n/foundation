@@ -14,13 +14,13 @@ import (
 	"go.krak3n.dev/foundation/watch"
 )
 
-// Provider.Trigger is a watch.Trigger that says when the keys of a function change,
+// Provider.RestartTrigger is a watch.Trigger that says when the keys of a function change,
 // so the program can start again with what is there. The trigger never reads what
 // changed: it is advice, the program loads the configuration afresh.
 
 // The provider can be started as a trigger by the framework.
 var _ interface {
-	Trigger(f interface{ Path() []string }) watch.Trigger
+	RestartTrigger(path []string) watch.Trigger
 } = (*etcd.Provider)(nil)
 
 func TestAPutUnderTheRootIsARestart(t *testing.T) {
@@ -132,7 +132,7 @@ func TestWhatHappenedBeforeItStartedIsNotAnEventAndWhatHappensAfterIsNotMissed(t
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Trigger(path{"svc"}).Watch(ctx)
+	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange()).RestartTrigger([]string{"svc"}).Watch(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,12 +232,12 @@ func TestItWatchesTheRangeThatCheckReads(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	if _, err := p.Trigger(path{"Svc", "http.server"}).Watch(ctx); err != nil {
+	if _, err := p.RestartTrigger([]string{"Svc", "http.server"}).Watch(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -285,7 +285,7 @@ func TestTwoTriggersAreIndependent(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
 
 	ctxA, cancelA := context.WithCancel(context.Background())
 	defer cancelA()
@@ -293,12 +293,12 @@ func TestTwoTriggersAreIndependent(t *testing.T) {
 	ctxB, cancelB := context.WithCancel(context.Background())
 	defer cancelB()
 
-	a, err := p.Trigger(path{"a"}).Watch(ctxA)
+	a, err := p.RestartTrigger([]string{"a"}).Watch(ctxA)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	b, err := p.Trigger(path{"b"}).Watch(ctxB)
+	b, err := p.RestartTrigger([]string{"b"}).Watch(ctxB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestACancelledContextStartsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Trigger(path{"svc"}).Watch(ctx)
+	ch, err := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange()).RestartTrigger([]string{"svc"}).Watch(ctx)
 	if err == nil {
 		// Closed straight away is also an answer.
 		if _, ok := <-ch; ok {
@@ -340,7 +340,7 @@ func TestAnUnreachableClusterIsAnErrorAndLeavesNothingRunning(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond), etcd.WithRestartOnChange())
 
 	s.Close()
 
@@ -349,7 +349,7 @@ func TestAnUnreachableClusterIsAnErrorAndLeavesNothingRunning(t *testing.T) {
 
 	start := time.Now()
 
-	ch, err := p.Trigger(path{"svc"}).Watch(ctx)
+	ch, err := p.RestartTrigger([]string{"svc"}).Watch(ctx)
 	if err == nil || ch != nil {
 		t.Fatalf("Watch = %v, %v, want an error and no channel", ch, err)
 	}
@@ -372,11 +372,11 @@ func TestTheProvidersTimeoutBoundsTheBaseline(t *testing.T) {
 
 		return nil, ctx.Err()
 	}}))
-	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond), etcd.WithRestartOnChange())
 
 	start := time.Now()
 
-	_, err := p.Trigger(path{"svc"}).Watch(context.Background())
+	_, err := p.RestartTrigger([]string{"svc"}).Watch(context.Background())
 	if err == nil {
 		t.Fatal("Watch worked against a server that never answers")
 	}

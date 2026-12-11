@@ -29,13 +29,13 @@ func TestAWrappedClientIsRefused(t *testing.T) {
 			c := s.Client(t)
 			c.KV = namespace.NewKV(c.KV, "/tenant1")
 
-			return etcd.New(t, "/p", etcd.WithClient(c))
+			return etcd.New(t, "/p", etcd.WithClient(c), etcd.WithRestartOnChange())
 		},
 		"watcher": func(s *etcdtest.Server, t *testing.T) *etcd.Provider {
 			c := s.Client(t)
 			c.Watcher = namespace.NewWatcher(c.Watcher, "/tenant1")
 
-			return etcd.New(t, "/p", etcd.WithClient(c))
+			return etcd.New(t, "/p", etcd.WithClient(c), etcd.WithRestartOnChange())
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -64,7 +64,7 @@ func TestAWrappedClientIsRefused(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			if _, err := p.Trigger(pathOf{"svc"}).Watch(ctx); err == nil {
+			if _, err := p.RestartTrigger([]string{"svc"}).Watch(ctx); err == nil {
 				t.Error("the watch accepted it")
 			}
 
@@ -74,10 +74,6 @@ func TestAWrappedClientIsRefused(t *testing.T) {
 		})
 	}
 }
-
-type pathOf []string
-
-func (p pathOf) Path() []string { return p }
 
 type RepeatedTag struct {
 	//lint:ignore SA5008 the repeated key is what is tested
@@ -118,7 +114,7 @@ func TestABadTagIsFoundInEmbeddedStructsAndTheFieldIsLeftAlone(t *testing.T) {
 		s.Put("/p/svc/a", "value-a")
 		s.Put("/p/svc/x", "value-x")
 
-		p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)))
+		p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
 
 		if err := p.Unmarshal([]string{"svc"}, c.dst); err == nil {
 			t.Errorf("%s: no error", name)
@@ -134,7 +130,7 @@ func TestStructMistakesAreReportedWithAFailedRead(t *testing.T) {
 	t.Parallel()
 
 	s := etcdtest.NewServer(t)
-	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithTimeout(200*time.Millisecond), etcd.WithRestartOnChange())
 	s.Close()
 
 	var dst struct {
@@ -164,7 +160,7 @@ func TestThePrefixIsNeverShown(t *testing.T) {
 	s := etcdtest.NewServer(t)
 	s.Put(prefix+"/svc/n", "not a number")
 
-	p := etcd.New(t, prefix, etcd.WithClient(s.Client(t)))
+	p := etcd.New(t, prefix, etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
 
 	var dst struct {
 		N     int      `config:"n"`
@@ -207,7 +203,7 @@ func TestNamesThatDifferOnlyInCaseAreRefused(t *testing.T) {
 		B string `config:"Addr"`
 	}
 
-	_, err := etcd.New(t, "/p").Describe([]string{"svc"}, &dst)
+	_, err := etcd.New(t, "/p", etcd.WithRestartOnChange()).Describe([]string{"svc"}, &dst)
 	if err == nil || !strings.Contains(err.Error(), "B") {
 		t.Errorf("err = %v", err)
 	}
@@ -220,7 +216,7 @@ func TestAKeyThatIsTooLongIsRefusedBeforeAnythingIsRead(t *testing.T) {
 
 	var dst oneName
 
-	err := etcd.New(t, "/p", etcd.WithClient(s.Client(t))).Unmarshal([]string{strings.Repeat("w", 1100)}, &dst)
+	err := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange()).Unmarshal([]string{strings.Repeat("w", 1100)}, &dst)
 	if err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("err = %.200v", err)
 	}
@@ -244,7 +240,7 @@ func TestCheckDoesNotCallTheKeyOfABadFieldUnknown(t *testing.T) {
 	s.Put("/p/svc/a", "1")
 	s.Put("/p/svc/Twice", "1")
 
-	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)))
+	p := etcd.New(t, "/p", etcd.WithClient(s.Client(t)), etcd.WithRestartOnChange())
 
 	var dst struct {
 		C chan int `config:"c"`

@@ -74,7 +74,7 @@ func FuzzWatchResponses(f *testing.F) {
 	}}
 
 	s := etcdtest.NewServer(f, etcdtest.WithWatch(w))
-	provider := etcd.New(f, "/p", etcd.WithClient(s.Client(f)))
+	provider := etcd.New(f, "/p", etcd.WithClient(s.Client(f)), etcd.WithRestartOnChange())
 
 	f.Fuzz(func(t *testing.T, script []byte) {
 		if len(script) > 256 {
@@ -86,7 +86,7 @@ func FuzzWatchResponses(f *testing.F) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
-		ch, err := provider.Trigger(path{"svc"}).Watch(ctx)
+		ch, err := provider.RestartTrigger([]string{"svc"}).Watch(ctx)
 		if err != nil {
 			t.Fatalf("Watch: %v", err)
 		}

@@ -126,8 +126,8 @@ func TestTheDocsSayWhatTheyShould(t *testing.T) {
 		}
 	}
 
-	// The way to watch is WithRestartOnChange, which the framework starts; the
-	// manual form is still there, and is not how the documents teach it.
+	// The way to watch is WithRestartOnChange, which the framework starts. There is
+	// no manual form: the documents never name one.
 	for _, file := range []string{"../../CLAUDE.md", "../../CONFIG.md", "doc.go"} {
 		text, err := os.ReadFile(file)
 		if err != nil {
@@ -138,7 +138,7 @@ func TestTheDocsSayWhatTheyShould(t *testing.T) {
 			t.Errorf("%s does not teach etcd.WithRestartOnChange", file)
 		}
 
-		for _, gone := range []string{"f.Watch(remote.Trigger(f))", "WithRemoteConfig(etcd.New(", "etcd.New(\"/"} {
+		for _, gone := range []string{"f.Watch(remote.Trigger(f))", "remote.Trigger(", "Provider.Trigger", "Trigger(f)", "WithRemoteConfig(etcd.New(", "etcd.New(\"/"} {
 			if strings.Contains(string(text), gone) {
 				t.Errorf("%s still teaches %s", file, gone)
 			}
