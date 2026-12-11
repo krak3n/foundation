@@ -139,10 +139,7 @@ func TestATriggerKeepsACopyOfWhatItWatches(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		go func() {
-			time.Sleep(5 * time.Second)
-			write(t, file, "b", 2)
-		}()
+		defer writeAfter(t, 5*time.Second, file, "b", 2)()
 
 		if ev := next(t, events); ev.Kind != watch.Restart {
 			t.Errorf("got %+v, want a restart", ev)
@@ -173,10 +170,7 @@ func TestATriggerSeesAnEditToItsFile(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				go func() {
-					time.Sleep(5 * time.Second)
-					write(t, file, "b", 2)
-				}()
+				defer writeAfter(t, 5*time.Second, file, "b", 2)()
 
 				ev := next(t, events)
 				if ev.Kind != watch.Restart {
@@ -354,12 +348,17 @@ func TestAskingToRestartLeavesTheOtherOptionsAlone(t *testing.T) {
 
 // --- helpers ---
 
-// write puts the file in place and gives it the time of version n, since a rewrite
-// in the same second could look like no change.
+// write puts the file in place, with the time of version n, in one step that a watch
+// can see: it is written under a hidden name, given its time and then renamed, so a
+// watch that looks between the steps sees either the old file or the finished new
+// one, and never one that is still being given its time. A rewrite in the same
+// second could look like no change, which is why the time is set.
 func write(t *testing.T, path, data string, n int) {
 	t.Helper()
 
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp")
+
+	if err := os.WriteFile(tmp, []byte(data), 0o600); err != nil {
 		t.Error(err)
 
 		return
@@ -367,9 +366,33 @@ func write(t *testing.T, path, data string, n int) {
 
 	at := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC).Add(time.Duration(n) * time.Hour)
 
-	if err := os.Chtimes(path, at, at); err != nil {
+	if err := os.Chtimes(tmp, at, at); err != nil {
+		t.Error(err)
+
+		return
+	}
+
+	if err := os.Rename(tmp, path); err != nil {
 		t.Error(err)
 	}
+}
+
+// writeAfter writes the file once d has passed on the fake clock, and returns what
+// waits for it to be done: a test must not end while the write is half way, or it
+// fails after it has finished.
+func writeAfter(t *testing.T, d time.Duration, path, data string, n int) (wait func()) {
+	t.Helper()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		time.Sleep(d)
+		write(t, path, data, n)
+	}()
+
+	return func() { <-done }
 }
 
 // next is the next event, or a failure if none comes in a minute of the fake clock.
@@ -462,10 +485,7 @@ func TestTheLongestVariableNameStillWatches(t *testing.T) {
 			t.Fatalf("a name the provider accepts could not be watched: %v", err)
 		}
 
-		go func() {
-			time.Sleep(5 * time.Second)
-			write(t, file, "b", 2)
-		}()
+		defer writeAfter(t, 5*time.Second, file, "b", 2)()
 
 		if ev := next(t, events); ev.Kind != watch.Restart || strings.Contains(ev.Reason, file) {
 			t.Errorf("got %+v", ev)
