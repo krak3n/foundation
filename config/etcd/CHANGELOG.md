@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/krak3n/foundation/compare/config/etcd/v0.3.0...config/etcd/v0.3.1) (2026-12-11)
+
+
+### Dependencies
+
+* update foundation to v0.4.0 ([578cd56](https://github.com/krak3n/foundation/commit/578cd56fb5b48ea600489446898d7c873863e5aa))
+
 ## [0.3.0](https://github.com/krak3n/foundation/compare/config/etcd/v0.2.0...config/etcd/v0.3.0) (2026-12-09)
 
 
