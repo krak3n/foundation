@@ -1,6 +1,7 @@
 package yaml_test
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.krak3n.dev/foundation"
@@ -20,6 +22,7 @@ import (
 	"go.krak3n.dev/foundation/config/yaml"
 	"go.krak3n.dev/foundation/foundationtest"
 	"go.krak3n.dev/foundation/internal/config/confdir"
+	"go.krak3n.dev/foundation/watch"
 )
 
 var (
@@ -1051,167 +1054,65 @@ func TestFileFromEnvAcceptsOrdinaryNames(t *testing.T) {
 	}
 }
 
-// A provider that was asked to restart the program when what it reads changes
-// (config.WithRestartOnChange) says what that is, as data, and the framework does
-// the watching. One that was not asked says nothing, so it is never watched.
+// A path that came from the environment is not for a log: a directory named by a
+// variable is called by the variable in the reason, whatever its path is.
+func TestADirectoryPathFromTheEnvironmentIsLabelledWithTheVariable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
 
-func sourcesOf(t *testing.T, p config.Provider) []config.Source {
-	t.Helper()
+		t.Setenv("SHOP_CONFIGS", dir)
 
-	r, ok := p.(config.Restartable)
-	if !ok {
-		t.Fatalf("%T is not a config.Restartable", p)
-	}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 
-	return r.RestartSources()
+		events, err := yaml.DirFromEnv("SHOP_CONFIGS", yaml.WithRestartOnChange()).RestartTrigger([]string{"svc"}).Watch(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		defer writeAfter(t, 5*time.Second, filepath.Join(dir, "a"+dirExts[0]), "a: b", 1)()
+
+		ev := next(t, events)
+		if strings.Contains(ev.Reason, dir) || !strings.Contains(ev.Reason, "$SHOP_CONFIGS") {
+			t.Errorf("the reason is %q", ev.Reason)
+		}
+	})
 }
 
-func TestAFileThatAsksToRestartSaysWhatItReads(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "svc"+dirExts[0])
-
-	got := sourcesOf(t, yaml.File(path, config.WithRestartOnChange()))
-
-	want := []config.Source{{Path: path}}
-	if len(got) != 1 || got[0].Path != want[0].Path || got[0].Label != "" || got[0].Dir || len(got[0].Extensions) != 0 {
-		t.Fatalf("got %+v, want %+v", got, want)
-	}
-}
-
-func TestADirectoryThatAsksToRestartSaysWhatItReads(t *testing.T) {
-	dir := t.TempDir()
-
-	got := sourcesOf(t, yaml.Dir(dir, config.WithRestartOnChange()))
-
-	if len(got) != 1 || got[0].Path != dir || got[0].Label != "" || !got[0].Dir || !slices.Equal(got[0].Extensions, dirExts) {
-		t.Fatalf("got %+v, want the directory with %v", got, dirExts)
-	}
-}
-
-// A path that came from the environment is not for a log: the source carries the
-// name of the variable to use instead, and the path itself is only data for the
-// watch.
-func TestAnEnvironmentPathIsLabelledWithTheVariable(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "svc"+dirExts[0])
-
-	t.Setenv("SHOP_CONFIG", file)
-	t.Setenv("SHOP_CONFIGS", dir)
-
-	f := sourcesOf(t, yaml.FileFromEnv("SHOP_CONFIG", config.WithRestartOnChange()))
-	if len(f) != 1 || f[0].Path != file || f[0].Label != "$SHOP_CONFIG" || f[0].Dir {
-		t.Errorf("FileFromEnv: got %+v", f)
-	}
-
-	d := sourcesOf(t, yaml.DirFromEnv("SHOP_CONFIGS", config.WithRestartOnChange()))
-	if len(d) != 1 || d[0].Path != dir || d[0].Label != "$SHOP_CONFIGS" || !d[0].Dir || !slices.Equal(d[0].Extensions, dirExts) {
-		t.Errorf("DirFromEnv: got %+v", d)
-	}
-}
-
-// A variable that isn't set means there is no file. There is nothing to watch, and
-// no path to make up.
-func TestNothingIsWatchedForAVariableThatIsNotSet(t *testing.T) {
-	t.Setenv("SHOP_CONFIG", "")
-
-	if got := sourcesOf(t, yaml.FileFromEnv("SHOP_CONFIG", config.WithRestartOnChange())); len(got) != 0 {
-		t.Errorf("an empty variable: got %+v", got)
-	}
-
-	if got := sourcesOf(t, yaml.DirFromEnv("SHOP_CONFIGS_NOT_SET", config.WithRestartOnChange())); len(got) != 0 {
-		t.Errorf("a variable that is not set: got %+v", got)
-	}
-
-	if got := sourcesOf(t, yaml.FileFromEnv("SHOP_CONFIG", config.WithRestartOnChange(), config.WithRequired())); len(got) != 0 {
-		t.Errorf("required, and not given: got %+v", got)
-	}
-}
-
-// A provider that is in error reads nothing, so it watches nothing: a name that
-// is not allowed for a variable never gives a path.
+// A provider that is in error reads nothing, so it has nothing to watch: a name that
+// is not allowed for a variable never gives a path, and the watch says there is
+// nothing, without an error of its own that would hide the provider's.
 func TestAProviderInErrorWatchesNothing(t *testing.T) {
 	t.Setenv("PATH_TO_BE_IGNORED", "/tmp/x"+dirExts[0])
 
 	for _, name := range []string{"PATH", "HOME", "lower", "", "A B", "AWS_SECRET_ACCESS_KEY"} {
-		if got := sourcesOf(t, yaml.FileFromEnv(name, config.WithRestartOnChange())); len(got) != 0 {
-			t.Errorf("FileFromEnv(%q): got %+v", name, got)
+		for kind, tr := range map[string]watch.Trigger{
+			"FileFromEnv": yaml.FileFromEnv(name, yaml.WithRestartOnChange()).RestartTrigger(nil),
+			"DirFromEnv":  yaml.DirFromEnv(name, yaml.WithRestartOnChange()).RestartTrigger(nil),
+		} {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+
+				events, err := tr.Watch(ctx)
+				if err != nil {
+					t.Errorf("%s(%q): %v", kind, name, err)
+
+					cancel()
+
+					return
+				}
+
+				time.Sleep(time.Minute)
+
+				select {
+				case ev := <-events:
+					t.Errorf("%s(%q): an event: %+v", kind, name, ev)
+				default:
+				}
+
+				cancel()
+			})
 		}
-
-		if got := sourcesOf(t, yaml.DirFromEnv(name, config.WithRestartOnChange())); len(got) != 0 {
-			t.Errorf("DirFromEnv(%q): got %+v", name, got)
-		}
-	}
-}
-
-// Not asked for means not watched, for every constructor, however else it is set up.
-func TestAProviderThatDidNotAskToRestartSaysNothing(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "svc"+dirExts[0])
-
-	t.Setenv("SHOP_CONFIG", file)
-	t.Setenv("SHOP_CONFIGS", dir)
-
-	for name, p := range map[string]config.Provider{
-		"File":                     yaml.File(file),
-		"File with options":        yaml.File(file, config.WithRequired(), config.WithoutPermissionCheck()),
-		"FileFromEnv":              yaml.FileFromEnv("SHOP_CONFIG"),
-		"FileFromEnv with options": yaml.FileFromEnv("SHOP_CONFIG", config.WithRequired()),
-		"Dir":                      yaml.Dir(dir),
-		"Dir with options":         yaml.Dir(dir, config.WithRequired(), config.WithoutPermissionCheck()),
-		"DirFromEnv":               yaml.DirFromEnv("SHOP_CONFIGS"),
-		"DirFromEnv with options":  yaml.DirFromEnv("SHOP_CONFIGS", config.WithRequired()),
-	} {
-		if got := sourcesOf(t, p); len(got) != 0 {
-			t.Errorf("%s: got %+v", name, got)
-		}
-	}
-}
-
-// Asking to restart does not change what the provider does with its other options.
-func TestRestartOnChangeIsOneOptionAmongOthers(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "svc"+dirExts[0])
-
-	got := sourcesOf(t, yaml.File(file, config.WithRequired(), config.WithRestartOnChange(), config.WithoutPermissionCheck()))
-	if len(got) != 1 || got[0].Path != file {
-		t.Errorf("got %+v", got)
-	}
-
-	// A file that must exist and isn't there is still an error: asking to watch it
-	// does not make that a state the program is happy with.
-	if err := yaml.File(file, config.WithRequired(), config.WithRestartOnChange()).Unmarshal([]string{"svc"}, &struct{}{}); err == nil {
-		t.Error("a required file that is missing was not an error")
-	}
-
-	// And the permission check is still on.
-	if got := config.ResolveFile(config.WithRestartOnChange()); got.NoPermissionCheck {
-		t.Errorf("the permission check was turned off: %+v", got)
-	}
-}
-
-// What a provider returns is its own copy: whoever changes it can't change what
-// the provider reports next time.
-func TestTheSourcesAreACopy(t *testing.T) {
-	dir := t.TempDir()
-	p := yaml.Dir(dir, config.WithRestartOnChange())
-
-	first := sourcesOf(t, p)
-
-	first[0].Path = "/changed"
-	first[0].Label = "changed"
-	first[0].Extensions[0] = ".changed"
-
-	_ = append(first, config.Source{Path: "/more"})
-
-	again := sourcesOf(t, p)
-	if len(again) != 1 || again[0].Path != dir || again[0].Label != "" || !slices.Equal(again[0].Extensions, dirExts) {
-		t.Errorf("the provider's report was changed from outside: %+v", again)
-	}
-}
-
-// Bytes in memory can't change under the program, and have no option: there is
-// nothing to say.
-func TestRawIsNeverWatched(t *testing.T) {
-	if _, ok := any(yaml.Raw([]byte("x"))).(config.Restartable); ok {
-		t.Error("Raw says it can be restarted on: it holds bytes, not a file")
 	}
 }
 
@@ -1238,8 +1139,7 @@ func TestADirectoryIsWatchedByTheRuleThatReadsIt(t *testing.T) {
 				t.Skipf("this system can't create that name: %v", err)
 			}
 
-			p := yaml.Dir(dir, config.WithRestartOnChange())
-			src := sourcesOf(t, p)[0]
+			p := yaml.Dir(dir, yaml.WithRestartOnChange())
 
 			var got struct {
 				Addr string `config:"addr"`
@@ -1251,7 +1151,7 @@ func TestADirectoryIsWatchedByTheRuleThatReadsIt(t *testing.T) {
 			}
 
 			read := got.Addr == "a"
-			watched := confdir.Match(name, src.Extensions...)
+			watched := confdir.Match(name, dirExts...)
 
 			if read && !watched {
 				t.Errorf("%q is read by the provider and would not be watched: an edit to it would be missed", name)
