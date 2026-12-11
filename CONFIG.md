@@ -2,7 +2,7 @@
 
 Configuration is loaded into a struct by a pipeline of **providers**. Where a provider looks for values is derived from the path of the function loading it (`f.Path()`), so the same tree of names that shapes your logs shapes your configuration.
 
-Two providers exist today, environment variables (`config/env`) and JSON (`config/json`). Both are in the core module and need no third party dependencies.
+Five providers exist today: environment variables (`config/env`), JSON (`config/json`) and command line flags (`config/flags`), which are in the core module and need no third party dependencies, and YAML (`config/yaml`) and etcd (`config/etcd`), which are modules of their own. [Writing a provider](#writing-a-provider) says what they all have in common.
 
 ## Loading
 
@@ -142,7 +142,7 @@ type Provider interface {
 }
 ```
 
-A provider is handed the loading function's path (`f.Path()`, the names given to `Run` on the way down to it) and a pointer to a struct, and sets the fields it has values for. `config.ProviderFunc` adapts a plain function. The `config` package imports nothing but the standard library, so a provider can be written and published without depending on the framework. `dst` must be a non-nil pointer to a struct, otherwise the provider returns an `InvalidUnmarshalError`.
+A provider is handed the loading function's path (`f.Path()`, the names given to `Run` on the way down to it) and a pointer to a struct, and sets the fields it has values for. `config.ProviderFunc` adapts a plain function. The `config` package imports nothing but the standard library, so a provider can be written and published without depending on the framework. `dst` must be a non-nil pointer to a struct, otherwise the provider returns an error that says so (see [Writing a provider](#writing-a-provider)).
 
 ### Field types
 
@@ -276,6 +276,8 @@ The cost is that a file shared with a tool that uses anchors is refused. Looseni
 - `yaml.File(path, config.WithRequired())` and `yaml.Raw(data)` are as in JSON, with the same file rules (a regular file, symbolic links followed). `Describe` and `Check` (strict mode) are implemented.
 
 ## Reloading when a file changes
+
+This describes how it works today. Restart on change is planned to become one method and one option name for every provider (see [Writing a provider](#writing-a-provider)), and the program written as below will not change.
 
 A file or directory provider can ask for the program to restart when what it reads changes, with an option that every one takes:
 
@@ -617,6 +619,53 @@ So `http.server`, `http/server` and `http-server` all mean the same thing, and a
 An underscore is **not** a separator, so it stays inside a key. `http_server` is a single key: JSON looks for the key `http_server`, while env, which can't tell an underscore from a separator, gives the same `HTTP_SERVER` as for `http.server`. Avoid names that differ only by `_` versus `.`.
 
 Providers for new formats should call `config.Keys` rather than re-implement the rule, and `config/conformance_test.go` checks that the built in providers agree.
+
+## Writing a provider
+
+Providers read different sources, so they behave differently, but they should all look the same to the program that uses them and to the person who reads their code. These are the rules every provider follows, built in or not. `config.ProviderFunc` is the one exception, as an ad hoc function with nothing to describe or check.
+
+This section is the target. Most of it is true of the providers today, and [where they differ](#where-the-providers-differ-from-this-today) is listed at its end, with the work that is planned to close each gap. What is planned and does not exist yet is marked as planned. Nothing checks these rules across all the providers yet: a cross-package test is planned, and `config/conformance_test.go` checks only how keys are named.
+
+**Shape**
+
+- A provider is a pointer to a struct with methods. It is made by `New` when the source is a thing the program reads from (`env.New`, `flags.New`, `etcd.New`), or by a function named for the source when there are several ways to name one (`File`, `FileFromEnv`, `Dir`, `DirFromEnv` and `Raw`).
+- A constructor does not read the source and does not contact anything, and never fails. The one thing it may read is the variable that names a file (`FileFromEnv`, `DirFromEnv`). A mistake in what it was given is an error from `Unmarshal`, `Describe` or `Check`, with a reason that names the setting and never what it was set to. A provider that needs a connection makes it the first time it reads.
+- Every provider is a `config.Provider`, a `config.Describer` and a `config.Checker`, and belongs to exactly one layer (`DocumentLayer`, `RemoteLayer`, `EnvironmentLayer` or `CommandLayer`). `Describe` reads nothing, changes nothing and counts as nothing asked for. `Check` reports each key nothing asked for as a `*config.FieldError` that wraps `config.ErrUnknown`, and one error is returned for all of them, joined.
+- What only some providers can do is a named interface in `config`, which a provider implements by having the method: `config.Pathed` (a file) and `config.FileBacked` (a field read from a file). A provider that owns a connection has `Close`, which is safe to repeat. A method that only one provider needs, such as `Help` on flags, is allowed, and nothing else is exported only because it might be useful.
+
+**Options**
+
+- A package has either options of its own (`Option`, `OptionFunc` and `Options`, as in `env`, `flags` and `etcd`) or takes the `config.FileOption`s that every file provider shares (`json` and `yaml`). It never has both for the same thing.
+- An option is a function named `With...`. Options are applied in the order given and a nil one is skipped. An option is chosen in code and never read from the environment or from a file.
+- Restart on change is one thing for every provider, whatever it reads. The program asks for it with the option `WithRestartOnChange()` of the provider's own package (planned for `json` and `yaml`: today they take `config.WithRestartOnChange()`; `etcd.WithRestartOnChange()` exists). It is off by default and chosen in code only. A file package's function returns the shared `config.WithRestartOnChange()`, which a provider outside this module can use too.
+- A provider that can restart says so with one method, `RestartTrigger(path []string) watch.Trigger`, and no other way (planned: today only `etcd` has it). It returns nil unless it was asked, may be called more than once, and starts nothing and reads nothing: only the trigger's `Watch` does. `f.Config().Add` and `Set` ask every provider for its trigger and start it before the provider is read, so nothing is read that is not watched. A provider that was asked but has nothing to watch yet, such as a file named by a variable that is not set, gives a trigger that says so once in the log and waits (planned: the framework says it today).
+
+**Input and output**
+
+- `dst` is a non-nil pointer to a struct. Anything else is an error, never a panic, and the error names the type and never a value.
+- Names of fields come from `config.Fields` and keys from `config.Keys`, so every provider agrees. A tag of the provider's own wins for that provider, and `-` skips a field.
+- `Unmarshal` sets every field that is fine and reports every problem, joined with `errors.Join`. A problem with a field is a `*config.FieldError` whose `Provider` is the lower case name of the package (`env`, `json`, `flags`, `yaml`, `etcd`). Fields the provider has no value for are left alone.
+- No error and no log line holds a configuration value. A reason says what is wrong (`not a valid integer: invalid syntax`), and text an outsider can influence, such as a key, is escaped and cut short.
+- Every bound is a named constant: sizes, counts, depth and time. Going over it is an error and never a partial answer. The documentation of the package lists the bounds, and a constant is exported only when a caller needs it to size its input.
+
+**Use**
+
+- A provider is made once and used by every instance of a program that restarts, and by a trial run beside the live one. It gives the same answer when asked again, is safe to use from several goroutines at once, and tells the same field asking again from a second field.
+- `Close`, where there is one, closes only what the provider made. It never closes what the caller gave it.
+
+**Documents**
+
+- The documentation of each package has the same sections in the same order: what it reads, how a key is named, the options, the errors it gives, and its bounds. It is a `doc.go`, and a module that is published on its own also has a README that is checked by tests.
+- A provider is tested with the hostile cases that are common to all of them (a bad `dst`, a nil provider, a name or a path that is too long, control characters in a key, the same key twice), with a fuzz test for any parser, and is added to `config/conformance_test.go`.
+
+### Where the providers differ from this today
+
+These are known, and the work to close them is planned:
+
+- `env`, `json` and `yaml` each have their own `InvalidUnmarshalError`, while `flags` and `etcd` return a plain error for a bad `dst`. They should all return one error type from `config`.
+- Restart on change has two shapes. File providers report what they read as data (`config.Restartable`, `RestartSources`, `RestartAsked`) and the framework does the watching, and they take `config.WithRestartOnChange()`. `etcd` has `RestartTrigger` and its own option, and an older `Trigger(f)` that starts a watch by hand. All of them should have `RestartTrigger` and a `WithRestartOnChange()` in their own package, and nothing else.
+- Only `etcd` has a `doc.go` and only `yaml` has a README. `env`, `json` and `flags` have neither.
+- `flags` and `etcd` export their bounds. `env`, `json` and `yaml` have none to export, because their bounds are inside the shared code.
 
 ## Design notes
 
