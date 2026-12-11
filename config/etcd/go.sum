@@ -20,8 +20,8 @@ go.etcd.io/etcd/client/pkg/v3 v3.7.4 h1:633yLMDAQHWqLTRMxUNuZfOy6a4REJPcA3juoMRx
 go.etcd.io/etcd/client/pkg/v3 v3.7.4/go.mod h1:I1lMmoiq2SF4Wg0Gru7uXMovS1eEo6wwAxcFPFPk/v0=
 go.etcd.io/etcd/client/v3 v3.7.4 h1:dxgqiynqZkr7TCAWmILTBubRRNFJMNO0tb5BGBE41Bg=
 go.etcd.io/etcd/client/v3 v3.7.4/go.mod h1:XUTIBL+gwVM+AJDpJ7p8nKW4N7Ay3sF61Oc3lrwo/D8=
-go.krak3n.dev/foundation v0.3.0 h1:0M9PIF20SIGtUqt0ipAkmx/pxivP93gXaGO6j3edlxw=
-go.krak3n.dev/foundation v0.3.0/go.mod h1:dpm5IdqvGa+OP1zRlIyZbpAZJoElnXmQwrdsHwqBiAo=
+go.krak3n.dev/foundation v0.4.0 h1:N14fE+byZiGPhJEiCOjHznqnkkJI4pmBvTGlsdnMViE=
+go.krak3n.dev/foundation v0.4.0/go.mod h1:dpm5IdqvGa+OP1zRlIyZbpAZJoElnXmQwrdsHwqBiAo=
 go.uber.org/goleak v1.3.0 h1:2K3zAYmnTNqV73imy9J1T3WC+gmCePx2hEGkimedGto=
 go.uber.org/goleak v1.3.0/go.mod h1:CoHD4mav9JJNrW/WLlf7HGZPjdw8EucARQHekz1X6bE=
 go.uber.org/multierr v1.11.0 h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=
