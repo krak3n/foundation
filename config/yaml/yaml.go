@@ -68,7 +68,9 @@ import (
 
 	"go.krak3n.dev/foundation/config"
 	"go.krak3n.dev/foundation/internal/config/envname"
+	"go.krak3n.dev/foundation/internal/config/filewatch"
 	"go.krak3n.dev/foundation/internal/config/safefile"
+	"go.krak3n.dev/foundation/watch"
 )
 
 // File returns a [FileProvider] that reads from a YAML file at path, which must
@@ -149,32 +151,16 @@ func (p *FileProvider) Path() string {
 	return p.path
 }
 
-// RestartAsked says whether the provider was asked to restart the program when
-// what it reads changes, whether or not there is anything to read.
-func (p *FileProvider) RestartAsked() bool {
-	return p.restart
-}
-
-// RestartSources says what the provider reads, when it was asked to restart the
-// program when that changes ([config.WithRestartOnChange]): the file, or for a path
-// from the environment the file labelled with the variable ($NAME). There is
-// nothing to say when it was not asked, or when there is no file.
-func (p *FileProvider) RestartSources() []config.Source {
-	if !p.restart || p.path == "" {
-		return nil
+// RestartTrigger is how the provider says when what it reads changes, when it was
+// asked to ([WithRestartOnChange]); it is nil when it was not. It reads nothing and
+// starts nothing: the framework starts the trigger, before anything is read, when
+// the provider is given to f.Config().Add or Set.
+func (p *FileProvider) RestartTrigger(_ []string) watch.Trigger {
+	if p.err != nil {
+		return filewatch.Nothing(p.restart)
 	}
 
-	return []config.Source{{Path: p.path, Label: p.label()}}
-}
-
-// label is what a log calls the path in place of it, when it came from the
-// environment.
-func (p *FileProvider) label() string {
-	if p.envName == "" {
-		return ""
-	}
-
-	return "$" + p.envName
+	return filewatch.File(p.path, p.envName, p.restart)
 }
 
 // source is how the file is named in an error: its path, or the variable it came
