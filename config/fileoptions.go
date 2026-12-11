@@ -23,7 +23,7 @@ type FileSettings struct {
 	NoPermissionCheck bool
 
 	// RestartOnChange says the program is to restart when what the provider reads
-	// changes. See [WithRestartOnChange] and [Restartable].
+	// changes. See [WithRestartOnChange].
 	RestartOnChange bool
 }
 
@@ -82,11 +82,13 @@ func WithoutPermissionCheck() FileOption {
 // and no other: nothing in the environment or a document can ask for it, and without
 // it a provider is never watched.
 //
-// The framework does the watching, when the provider is part of the program's
-// configuration: before the root function runs it starts one watch over the
-// [Source]s the provider reports (see [Restartable]). A change is a restart, and a
-// restart only goes ahead if the new configuration loads (see the restart policy of
-// the framework), so a bad edit is rejected and the running service is left alone.
+// A provider that was asked has a method RestartTrigger, which the framework asks
+// for when the provider is given to f.Config().Add or Set, and starts before
+// anything is read. Each file provider of the repository also has the option
+// WithRestartOnChange in its own package, which is this one. A change is a restart,
+// and a restart only goes ahead if the new configuration loads (see the restart
+// policy of the framework), so a bad edit is rejected and the running service is
+// left alone.
 func WithRestartOnChange() FileOption {
 	return fileOptionFunc(func(s *FileSettings) {
 		s.RestartOnChange = true
