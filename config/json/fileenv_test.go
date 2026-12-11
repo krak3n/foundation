@@ -446,11 +446,7 @@ func TestADirectoryPathFromTheEnvironmentIsLabelledWithTheVariable(t *testing.T)
 			t.Fatal(err)
 		}
 
-		go func() {
-			time.Sleep(5 * time.Second)
-
-			_ = os.WriteFile(filepath.Join(dir, "a"+dirExts[0]), []byte("{}"), 0o600)
-		}()
+		defer writeAfter(t, 5*time.Second, filepath.Join(dir, "a"+dirExts[0]), "{}", 1)()
 
 		ev := next(t, events)
 		if strings.Contains(ev.Reason, dir) || !strings.Contains(ev.Reason, "$SHOP_CONFIGS") {

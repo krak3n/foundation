@@ -37,8 +37,10 @@ func TestEveryKindOfProviderRestartsTheProgram(t *testing.T) {
 				file := filepath.Join(t.TempDir(), "svc.json")
 				edit(t, file, addrDoc(":1"), 1)
 
+				// A little after a poll, as editAfter does: a change made at the very
+				// instant of a poll can be seen half done.
 				go func() {
-					time.Sleep(5 * time.Second)
+					time.Sleep(5*time.Second + time.Millisecond)
 					change(t, file, fire)
 				}()
 
