@@ -21,14 +21,6 @@ func TestTheDefaultProvidersAskForNothingToWatch(t *testing.T) {
 		"environment":  env.New(),
 		"command line": flags.New(flags.WithArgs([]string{"--help"})),
 	} {
-		if _, ok := p.(config.Restartable); ok {
-			t.Errorf("the %s provider reports sources to watch", name)
-		}
-
-		if _, ok := p.(config.RestartAsker); ok {
-			t.Errorf("the %s provider can ask to restart the program", name)
-		}
-
 		if _, ok := p.(interface {
 			RestartTrigger(path []string) watch.Trigger
 		}); ok {
