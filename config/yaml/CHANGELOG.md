@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0](https://github.com/krak3n/foundation/compare/config/yaml/v0.1.4...config/yaml/v0.2.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **yaml:** the yaml FileProvider and DirProvider no longer have RestartSources and RestartAsked. Their RestartTrigger replaces both, and yaml.WithRestartOnChange is new. Existing programs that give config.WithRestartOnChange to yaml.File keep working, because the option is the same one.
+
+### Features
+
+* **yaml:** give the yaml provider a restart trigger ([ecb7d58](https://github.com/krak3n/foundation/commit/ecb7d58445ce81c1df3f72600c31f793179296cf))
+
+
+### Dependencies
+
+* update foundation to v0.5.0 ([708963c](https://github.com/krak3n/foundation/commit/708963cf4e868987d311149d4ffb286d6972652f))
+
 ## [0.1.4](https://github.com/krak3n/foundation/compare/config/yaml/v0.1.3...config/yaml/v0.1.4) (2026-12-11)
 
 
