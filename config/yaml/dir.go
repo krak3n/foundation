@@ -10,7 +10,9 @@ import (
 	"go.krak3n.dev/foundation/config"
 	"go.krak3n.dev/foundation/internal/config/confdir"
 	"go.krak3n.dev/foundation/internal/config/envname"
+	"go.krak3n.dev/foundation/internal/config/filewatch"
 	"go.krak3n.dev/foundation/internal/config/safefile"
+	"go.krak3n.dev/foundation/watch"
 )
 
 // Dir returns a [DirProvider] that reads every JSON file (a name ending in .json)
@@ -89,28 +91,16 @@ func dirExtensions() []string {
 	return []string{".yaml", ".yml"}
 }
 
-// RestartAsked says whether the provider was asked to restart the program when
-// what it reads changes, whether or not there is anything to read.
-func (p *DirProvider) RestartAsked() bool {
-	return p.restart
-}
-
-// RestartSources says what the provider reads, when it was asked to restart the
-// program when that changes ([config.WithRestartOnChange]): the directory, with the
-// endings of the files in it that are documents, labelled with the variable ($NAME)
-// for a path from the environment. There is nothing to say when it was not asked,
-// or when there is no directory.
-func (p *DirProvider) RestartSources() []config.Source {
-	if !p.restart || p.path == "" {
-		return nil
+// RestartTrigger is how the provider says when what it reads changes, when it was
+// asked to ([WithRestartOnChange]); it is nil when it was not. It watches the
+// directory for the documents the provider reads, and starts nothing until the
+// framework starts the trigger.
+func (p *DirProvider) RestartTrigger(_ []string) watch.Trigger {
+	if p.err != nil {
+		return filewatch.Nothing(p.restart)
 	}
 
-	label := ""
-	if p.envName != "" {
-		label = "$" + p.envName
-	}
-
-	return []config.Source{{Path: p.path, Label: label, Dir: true, Extensions: dirExtensions()}}
+	return filewatch.Dir(p.path, p.envName, dirExtensions(), p.restart)
 }
 
 // source is how the directory, or a file in it, is named in an error: by its path,

@@ -130,7 +130,7 @@ Call `Add`, `Set` and `Strict` on the `f` of the root function, before it return
 
 Each of these mistakes stops the program: a call from a child function, a call after the first load, no provider or a nil one for `Add`, a provider with no layer or two layers (`Add`), a command line provider, the same provider or file twice, a second `Set`, and `Set` together with `Add`.
 
-**Restart on change.** `Add` and `Set` start the watch before they return, for files with `json.WithRestartOnChange()` (`config.WithRestartOnChange()` for another format that has no option of its own yet) and for a provider with the method `RestartTrigger(path []string) watch.Trigger`. The method returns nil when there is nothing to watch. It can be called more than once, and it must not contact or start anything: only the `Watch` of the trigger does that. If a watch cannot start, the program stops and the call does not return. Give such a provider to `Add` or `Set`: the program stops if you give it to `Load` only.
+**Restart on change.** `Add` and `Set` start the watch before they return, for files with `json.WithRestartOnChange()` or `yaml.WithRestartOnChange()` (the same option, `config.WithRestartOnChange()`, for a provider of another format) and for a provider with the method `RestartTrigger(path []string) watch.Trigger`. The method returns nil when there is nothing to watch. It can be called more than once, and it must not contact or start anything: only the `Watch` of the trigger does that. If a watch cannot start, the program stops and the call does not return. Give such a provider to `Add` or `Set`: the program stops if you give it to `Load` only.
 
 Each instance of a restarted program runs the root function again, so it makes these calls again.
 
@@ -277,7 +277,7 @@ The cost is that a file shared with a tool that uses anchors is refused. Looseni
 
 ## Reloading when a file changes
 
-Restart on change is one method and one option name for every provider (see [Writing a provider](#writing-a-provider)). `json` and `etcd` work that way now. `yaml` still reports what it reads as data, which the framework turns into a watch, and moves next: the program written as below does not change.
+Restart on change is one method and one option name for every provider (see [Writing a provider](#writing-a-provider)). `json`, `yaml` and `etcd` all work that way. The older way, where a file provider reported what it read as data, is used by none of them and is planned to be removed: the program written as below does not change.
 
 A file or directory provider can ask for the program to restart when what it reads changes, with an option that every one takes:
 
@@ -637,8 +637,8 @@ This section is the target. Most of it is true of the providers today, and [wher
 
 - A package has either options of its own (`Option`, `OptionFunc` and `Options`, as in `env`, `flags` and `etcd`) or takes the `config.FileOption`s that every file provider shares (`json` and `yaml`). It never has both for the same thing.
 - An option is a function named `With...`. Options are applied in the order given and a nil one is skipped. An option is chosen in code and never read from the environment or from a file.
-- Restart on change is one thing for every provider, whatever it reads. The program asks for it with the option `WithRestartOnChange()` of the provider's own package (`json` and `etcd` have it; planned for `yaml`, which takes `config.WithRestartOnChange()` today). It is off by default and chosen in code only. A file package's function returns the shared `config.WithRestartOnChange()`, which a provider outside this module can use too.
-- A provider that can restart says so with one method, `RestartTrigger(path []string) watch.Trigger`, and no other way (`json` and `etcd` have it; planned for `yaml`). It returns nil unless it was asked, may be called more than once, and starts nothing and reads nothing: only the trigger's `Watch` does. `f.Config().Add` and `Set` ask every provider for its trigger and start it before the provider is read, so nothing is read that is not watched. A provider that was asked but has nothing to watch yet, such as a file named by a variable that is not set, gives a trigger that says so once in the log and waits (`json` does this; planned for `yaml`, where the framework says it).
+- Restart on change is one thing for every provider, whatever it reads. The program asks for it with the option `WithRestartOnChange()` of the provider's own package (`json`, `yaml` and `etcd` all have it). It is off by default and chosen in code only. A file package's function returns the shared `config.WithRestartOnChange()`, which a provider outside this module can use too.
+- A provider that can restart says so with one method, `RestartTrigger(path []string) watch.Trigger`, and no other way (`json`, `yaml` and `etcd` all do this). It returns nil unless it was asked, may be called more than once, and starts nothing and reads nothing: only the trigger's `Watch` does. `f.Config().Add` and `Set` ask every provider for its trigger and start it before the provider is read, so nothing is read that is not watched. A provider that was asked but has nothing to watch yet, such as a file named by a variable that is not set, gives a trigger that says so once in the log and waits (`json` and `yaml` do this).
 
 **Input and output**
 
@@ -663,7 +663,7 @@ This section is the target. Most of it is true of the providers today, and [wher
 These are known, and the work to close them is planned:
 
 - `env`, `json` and `yaml` each have their own `InvalidUnmarshalError`, while `flags` and `etcd` return a plain error for a bad `dst`. They should all return one error type from `config`.
-- Restart on change has two shapes while `yaml` moves. `yaml` reports what it reads as data (`config.Restartable`, `RestartSources`, `RestartAsked`), the framework does the watching, and it takes `config.WithRestartOnChange()`. `etcd` and `json` already have `RestartTrigger` and `json.WithRestartOnChange()`. `etcd` has no other way: the watch it used to start by hand is gone. All of them should have those two and nothing else, and then `config.Restartable`, `RestartAsker` and `Source` are removed.
+- Restart on change is the same for all five: `RestartTrigger` and `WithRestartOnChange()` in the provider's own package. What is left of the older way (`config.Restartable`, `RestartAsker` and `Source` in `config`, and the code in the framework that turns them into a watch) is used by no provider here and is planned to be removed.
 - Only `etcd` has a `doc.go` and only `yaml` has a README. `env`, `json` and `flags` have neither.
 - `flags` and `etcd` export their bounds. `env`, `json` and `yaml` have none to export, because their bounds are inside the shared code.
 
