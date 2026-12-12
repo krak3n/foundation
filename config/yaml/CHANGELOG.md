@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/krak3n/foundation/compare/config/yaml/v0.1.4...config/yaml/v0.1.5) (2026-12-12)
+
+
+### Dependencies
+
+* update foundation to v0.5.0 ([708963c](https://github.com/krak3n/foundation/commit/708963cf4e868987d311149d4ffb286d6972652f))
+
 ## [0.1.4](https://github.com/krak3n/foundation/compare/config/yaml/v0.1.3...config/yaml/v0.1.4) (2026-12-11)
 
 
