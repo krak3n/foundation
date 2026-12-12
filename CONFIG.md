@@ -277,7 +277,7 @@ The cost is that a file shared with a tool that uses anchors is refused. Looseni
 
 ## Reloading when a file changes
 
-Restart on change is one method and one option name for every provider (see [Writing a provider](#writing-a-provider)). `json`, `yaml` and `etcd` all work that way. The older way, where a file provider reported what it read as data, is used by none of them and is planned to be removed: the program written as below does not change.
+Restart on change is one method and one option name for every provider (see [Writing a provider](#writing-a-provider)). `json`, `yaml` and `etcd` all work that way, so the program below is the same for each.
 
 A file or directory provider can ask for the program to restart when what it reads changes, with an option that every one takes:
 
@@ -289,7 +289,7 @@ foundation.Run("shop", func(f *foundation.F) {
 })
 ```
 
-The option is the program's choice, in code, for the provider it is given to: nothing in the environment or a file can turn it on, and a provider without it is never watched. `f.Config().Add` and `Set` start one watcher for every provider that asked, before they return, so nothing is loaded that is not also watched. A change is a restart, which only goes ahead if the new configuration loads (the candidate dry run, see `RestartPolicy`): a bad edit is rejected with an error and the running program is left alone. A directory is watched for the files its provider reads (`json.Dir` the `.json` files, `yaml.Dir` `.yaml` and `.yml`), so editor swap files, backups and hidden files are not changes. A path that came from the environment (`FileFromEnv`, `DirFromEnv`) is named `$NAME` in logs, never by value. A provider given only to `f.Config().Load` is not part of the program's configuration, so asking to restart on it is an error, not a silent no-op. A provider written elsewhere takes part by implementing `config.Restartable`. See `examples/config/reload`.
+The option is the program's choice, in code, for the provider it is given to: nothing in the environment or a file can turn it on, and a provider without it is never watched. `f.Config().Add` and `Set` start one watcher for every provider that asked, before they return, so nothing is loaded that is not also watched. A change is a restart, which only goes ahead if the new configuration loads (the candidate dry run, see `RestartPolicy`): a bad edit is rejected with an error and the running program is left alone. A directory is watched for the files its provider reads (`json.Dir` the `.json` files, `yaml.Dir` `.yaml` and `.yml`), so editor swap files, backups and hidden files are not changes. A path that came from the environment (`FileFromEnv`, `DirFromEnv`) is named `$NAME` in logs, never by value. A provider given only to `f.Config().Load` is not part of the program's configuration, so asking to restart on it is an error, not a silent no-op. A provider written elsewhere takes part by having a `RestartTrigger(path []string) watch.Trigger` method, which returns nil unless the program asked. See `examples/config/reload`.
 
 ## Errors
 
@@ -663,7 +663,6 @@ This section is the target. Most of it is true of the providers today, and [wher
 These are known, and the work to close them is planned:
 
 - `env`, `json` and `yaml` each have their own `InvalidUnmarshalError`, while `flags` and `etcd` return a plain error for a bad `dst`. They should all return one error type from `config`.
-- Restart on change is the same for all five: `RestartTrigger` and `WithRestartOnChange()` in the provider's own package. What is left of the older way (`config.Restartable`, `RestartAsker` and `Source` in `config`, and the code in the framework that turns them into a watch) is used by no provider here and is planned to be removed.
 - Only `etcd` has a `doc.go` and only `yaml` has a README. `env`, `json` and `flags` have neither.
 - `flags` and `etcd` export their bounds. `env`, `json` and `yaml` have none to export, because their bounds are inside the shared code.
 
