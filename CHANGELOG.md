@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/krak3n/foundation/compare/v0.5.0...v0.6.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** config.Restartable, config.RestartAsker and config.Source are removed. A provider that names them no longer compiles. Move it to a RestartTrigger method that takes the path and returns a watch.Trigger, and upgrade config/yaml to v0.2.0 or later before this release, as earlier versions of that module use the removed types.
+
+### Features
+
+* **config:** take away the older way of asking for a watch ([7c863f8](https://github.com/krak3n/foundation/commit/7c863f8114f80a409fb028d3f9e3033b3f4fd516))
+
 ## [0.5.0](https://github.com/krak3n/foundation/compare/v0.4.0...v0.5.0) (2026-12-11)
 
 
