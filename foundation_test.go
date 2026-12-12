@@ -515,8 +515,11 @@ func TestParallelReleasesParent(t *testing.T) {
 
 	foundation.Run("test", func(f *foundation.F) {
 		f.Run("parallel-child", func(f *foundation.F) {
-			f.Parallel()
+			// Said before Parallel, which lets the parent go on at once: after it, the
+			// parent and this function run at the same time, so which of them says its
+			// part first is not set.
 			append("parallel-start")
+			f.Parallel()
 
 			// Block until context is cancelled
 			<-f.Context().Done()
@@ -533,7 +536,7 @@ func TestParallelReleasesParent(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	// "parallel-start" should come before "sequential" since it runs first
+	// "parallel-start" comes before "sequential" since it is said before Parallel
 	// "sequential" should run without waiting for "parallel-end"
 	// "parallel-end" runs after shutdown cancels the context
 
