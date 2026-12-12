@@ -20,6 +20,7 @@ import (
 	"go.krak3n.dev/foundation/config/env"
 	"go.krak3n.dev/foundation/config/json"
 	"go.krak3n.dev/foundation/foundationtest"
+	"go.krak3n.dev/foundation/watch"
 )
 
 type loadConfig struct {
@@ -1299,8 +1300,10 @@ type anyDoc struct{ v any }
 func (anyDoc) DocumentLayer()                {}
 func (anyDoc) Unmarshal([]string, any) error { return nil }
 
-func (anyDoc) RestartSources() []config.Source {
-	return []config.Source{{Path: "/nowhere/config.json"}}
+func (anyDoc) RestartTrigger([]string) watch.Trigger {
+	t, _ := watch.Manual()
+
+	return t
 }
 
 // A provider that can't be compared is not found in the stack, and so is

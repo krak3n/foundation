@@ -19,9 +19,9 @@ import (
 )
 
 // Add and Set start the watches of what they are given, before anything is loaded
-// through them: files that asked with config.WithRestartOnChange, and a provider
-// that has a RestartTrigger method, which is how one that reads no files (a store
-// on the network) says when it has changed.
+// through them: a provider that has a RestartTrigger method, which is how a file
+// that asked with WithRestartOnChange says it has changed, and how one that reads
+// no files (a store on the network) does too.
 
 // triggered is a remote provider with a trigger of its own.
 type triggered struct {
@@ -246,33 +246,10 @@ type nilTrigger struct{ remoteFake }
 
 func (nilTrigger) RestartTrigger([]string) watch.Trigger { return (*watched)(nil) }
 
-type emptySource struct{ docFake }
-
-func (emptySource) RestartSources() []config.Source {
-	return []config.Source{{Path: "", Label: "canary-label-31ff"}}
-}
-
-type manySources struct{ docFake }
-
-func (manySources) RestartSources() []config.Source {
-	out := make([]config.Source, watch.MaxTriggers+1)
-	for i := range out {
-		out[i] = config.Source{Path: "/canary-many-31ff"}
-	}
-
-	return out
-}
-
-type panickingSources struct{ docFake }
-
-func (panickingSources) RestartSources() []config.Source { panic("canary-panic-31ff") }
-
 // What a provider says about watching is checked as it is for the run options, in a
 // dry run too, and nothing it said is repeated.
 func TestAProviderThatCannotBeWatchedStopsTheProgram(t *testing.T) {
 	remote := func() remoteFake { return remoteP("remote", &recorder{}) }
-	// Only a document can say it reads files (config.Restartable).
-	doc := func() docFake { return docP("document", &recorder{}) }
 
 	for name, tc := range map[string]struct {
 		provider config.Provider
@@ -280,9 +257,6 @@ func TestAProviderThatCannotBeWatchedStopsTheProgram(t *testing.T) {
 	}{
 		"the trigger panics": {panickingTrigger{remote()}, "panicked"},
 		"the trigger is nil": {nilTrigger{remote()}, "nil"},
-		"the sources panic":  {panickingSources{doc()}, "panicked"},
-		"an empty path":      {emptySource{doc()}, "path is empty"},
-		"too many sources":   {manySources{doc()}, "more than"},
 	} {
 		for mode, dry := range map[string]bool{"run": false, "dry run": true} {
 			t.Run(name+"/"+mode, func(t *testing.T) {

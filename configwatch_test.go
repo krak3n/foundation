@@ -12,7 +12,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-	"unicode"
 
 	"go.krak3n.dev/foundation"
 	"go.krak3n.dev/foundation/config"
@@ -837,128 +836,7 @@ func TestADocumentThatIsNotAFileDoesNotGetInTheWay(t *testing.T) {
 	})
 }
 
-// --- mistakes stop startup ---
-
-// restartDoc is a document provider written the way a third party would write one,
-// that says what it reads as it likes: the framework takes nothing it says on trust.
-type restartDoc struct {
-	sources []config.Source
-	panics  bool
-}
-
-func (restartDoc) DocumentLayer()                {}
-func (restartDoc) Unmarshal([]string, any) error { return nil }
-
-func (d restartDoc) RestartSources() []config.Source {
-	if d.panics {
-		panic("canary panic value " + canaryPath)
-	}
-
-	return d.sources
-}
-
-// startup runs a program with the providers and says whether it started, how it
-// ended, and what was said when it didn't.
-func startup(t *testing.T, providers []config.DocumentLayer, opts ...any) (started bool, codes []int, failure string, all []logged) {
-	t.Helper()
-
-	exit := installExit(t)
-
-	recorder := foundationtest.NewLogRecorder()
-	recorder.Install(t)
-
-	var added []config.Provider
-	for _, p := range providers {
-		added = append(added, p)
-	}
-
-	runWith("svc", func(f *foundation.F) {
-		started = true
-	}, append([]any{withAdded(added...)}, opts...)...)
-
-	all = loggedEntries(recorder)
-
-	for _, l := range all {
-		if l.msg == "shutting down due to failure" {
-			failure = l.attrs["err"]
-		}
-	}
-
-	return started, exit.Codes(), failure, all
-}
-
-func TestWhatAProviderSaysItReadsIsCheckedBeforeAnythingStarts(t *testing.T) {
-	many := make([]config.Source, 65)
-	for i := range many {
-		many[i] = config.Source{Path: fmt.Sprintf("/etc/%s-%d.json", canaryPath, i)}
-	}
-
-	longPath := "/" + canaryPath + strings.Repeat("a", 4100)
-
-	tests := map[string]restartDoc{
-		"more sources than can be watched":    {sources: many},
-		"an empty path":                       {sources: []config.Source{{Path: ""}}},
-		"a NUL in the path":                   {sources: []config.Source{{Path: "/etc/" + canaryPath + "\x00.json"}}},
-		"a path that is too long":             {sources: []config.Source{{Path: longPath}}},
-		"a newline in the label":              {sources: []config.Source{{Path: "/etc/x.json", Label: "$A\nforged " + canaryPath}}},
-		"an escape in the label":              {sources: []config.Source{{Path: "/etc/x.json", Label: "\x1b[2J" + canaryPath}}},
-		"a label that is too long":            {sources: []config.Source{{Path: "/etc/x.json", Label: canaryPath + strings.Repeat("a", 200)}}},
-		"a directory with no extensions":      {sources: []config.Source{{Path: "/etc/" + canaryPath, Dir: true}}},
-		"an extension with no dot":            {sources: []config.Source{{Path: "/etc/" + canaryPath, Dir: true, Extensions: []string{"json"}}}},
-		"an extension that is only a dot":     {sources: []config.Source{{Path: "/etc/" + canaryPath, Dir: true, Extensions: []string{"."}}}},
-		"a control character in an extension": {sources: []config.Source{{Path: "/etc/" + canaryPath, Dir: true, Extensions: []string{".js\non"}}}},
-		"an extension that is too long":       {sources: []config.Source{{Path: "/etc/" + canaryPath, Dir: true, Extensions: []string{"." + strings.Repeat("a", 40)}}}},
-		"too many extensions":                 {sources: []config.Source{{Path: "/etc/" + canaryPath, Dir: true, Extensions: []string{".a", ".b", ".c", ".d", ".e", ".f", ".g", ".h", ".i"}}}},
-		"a provider that panics":              {panics: true},
-	}
-
-	for name, doc := range tests {
-		for mode, opts := range map[string][]any{
-			"a run":     nil,
-			"a dry run": {foundation.WithDryRun(true)},
-		} {
-			t.Run(name+" in "+mode, func(t *testing.T) {
-				started, codes, failure, all := startup(t, []config.DocumentLayer{doc}, opts...)
-
-				if started {
-					t.Error("the root function ran")
-				}
-
-				if len(codes) != 1 || codes[0] != 1 {
-					t.Errorf("exit codes = %v, want [1]", codes)
-				}
-
-				// The failure names the call and the position of the provider, and
-				// never what the provider said.
-				if !strings.Contains(failure, "Config().Add: provider 1") {
-					t.Errorf("the failure is %q", failure)
-				}
-
-				if len(failure) > 300 {
-					t.Errorf("a failure of %d bytes", len(failure))
-				}
-
-				for _, r := range failure {
-					if unicode.IsControl(r) {
-						t.Errorf("the failure contains %q", r)
-					}
-				}
-
-				for _, l := range all {
-					if strings.Contains(l.msg, canaryPath) {
-						t.Errorf("a message has what the provider said in it: %q", l.msg)
-					}
-
-					for k, v := range l.attrs {
-						if strings.Contains(v, canaryPath) {
-							t.Errorf("%q has what the provider said in %s=%q", l.msg, k, v)
-						}
-					}
-				}
-			})
-		}
-	}
-}
+// --- the limit ---
 
 // The limit is the limit: as many watchers as an instance may have are fine, one
 // more stops startup before the root function goes on, with words that name no path.

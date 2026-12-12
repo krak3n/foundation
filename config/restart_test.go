@@ -44,39 +44,3 @@ func TestRestartOnChangeLeavesTheOtherDefaultsAlone(t *testing.T) {
 		t.Errorf("WithRestartOnChange changed another setting: %+v", got)
 	}
 }
-
-// restarting is a provider written the way a third party would write one: it uses
-// only package config, and says what it reads by implementing Restartable.
-type restarting struct {
-	sources []config.Source
-}
-
-func (restarting) DocumentLayer() {}
-
-func (restarting) Unmarshal([]string, any) error { return nil }
-
-func (r restarting) RestartSources() []config.Source { return r.sources }
-
-// A provider that reads files says which, as plain data, and the framework does the
-// watching. The data is what the provider reads and nothing more: where it is,
-// what it is called in a log if the path is not for one, whether it is a directory
-// and, for a directory, which names are documents.
-func TestRestartableIsPlainData(t *testing.T) {
-	var p config.Restartable = restarting{sources: []config.Source{
-		{Path: "/etc/svc.json"},
-		{Path: "/run/conf", Label: "$SVC_CONFIG_DIR", Dir: true, Extensions: []string{".yaml", ".yml"}},
-	}}
-
-	got := p.RestartSources()
-	if len(got) != 2 {
-		t.Fatalf("got %d sources", len(got))
-	}
-
-	if got[0].Path != "/etc/svc.json" || got[0].Label != "" || got[0].Dir || got[0].Extensions != nil {
-		t.Errorf("source 0 = %+v", got[0])
-	}
-
-	if got[1].Path != "/run/conf" || got[1].Label != "$SVC_CONFIG_DIR" || !got[1].Dir || len(got[1].Extensions) != 2 {
-		t.Errorf("source 1 = %+v", got[1])
-	}
-}

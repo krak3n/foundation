@@ -204,9 +204,6 @@ type configState struct {
 
 	added, set       bool
 	loaded, returned bool
-
-	// sources counts the files and directories that are watched.
-	sources int
 }
 
 // fixed says why the providers can't change, if they can't. The caller holds mu.
@@ -372,15 +369,6 @@ func (f *F) commit(list []config.Provider, record func()) error {
 // of it first. It comes before the providers join the list, so that nothing can be
 // loaded through one that is not yet watched.
 func (f *F) watchProviders(providers []config.Provider) error {
-	w, err := restartsOf(providers)
-	if err != nil {
-		return err
-	}
-
-	if f.cfg.sources+len(w.sources) > watch.MaxTriggers {
-		return fmt.Errorf("the providers want more than %d files or directories watched", watch.MaxTriggers)
-	}
-
 	var triggers []watch.Trigger
 
 	for i, p := range providers {
@@ -394,12 +382,6 @@ func (f *F) watchProviders(providers []config.Provider) error {
 		}
 	}
 
-	f.cfg.sources += len(w.sources)
-
-	if w.asked {
-		f.watchSources(w)
-	}
-
 	for _, t := range triggers {
 		f.Watch(t)
 	}
@@ -407,7 +389,7 @@ func (f *F) watchProviders(providers []config.Provider) error {
 	// A watch that could not start has failed the program, and a program that is
 	// stopping watches nothing: either way the providers must not be read, so the
 	// call ends here. The failure has been logged.
-	if (w.asked || len(triggers) > 0) && f.root.stopping.Load() {
+	if len(triggers) > 0 && f.root.stopping.Load() {
 		runtime.Goexit()
 	}
 
