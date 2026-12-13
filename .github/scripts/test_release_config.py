@@ -108,6 +108,26 @@ class Components(unittest.TestCase):
         self.assertIs(core.get("include-component-in-tag"), False)
         self.assertEqual(core.get("release-type"), "go")
 
+    def test_the_core_has_no_component_of_its_own(self):
+        # A release pull request that holds only the core has a branch with no component
+        # (release-please--branches--main) and a body with one release and no component,
+        # because the core is tagged plainly. release-please then takes it for a pull
+        # request of one component and compares the branch with the configured component:
+        # with one set ("foundation") they differ, it warns "PR component: undefined does
+        # not match configured component" and creates no tag, so no release is published
+        # and the cascade never runs. With none set both are empty and they match. A pull
+        # request that holds several components does not take that path, which is why the
+        # first releases worked.
+        self.assertNotIn("component", CONFIG["packages"]["."])
+
+    def test_a_package_tagged_plainly_has_no_component(self):
+        # The rule of the test above, for every package, so a second one added later
+        # is held to it too.
+        for path, package in CONFIG["packages"].items():
+            if package.get("include-component-in-tag") is False:
+                with self.subTest(path):
+                    self.assertNotIn("component", package)
+
     def test_a_change_to_a_provider_is_not_a_core_release(self):
         # The parser or the client can have an advisory that is fixed without a release of
         # the core, and the core has no reason to be released for a change to either.

@@ -714,7 +714,7 @@ class WiredIn(unittest.TestCase):
 
         self.assertIsNotNone(pattern, "release-please's default title has a scope that is not in the list")
 
-        title = pattern.replace("${scope}", "").replace("${component}", " foundation").replace("${version}", "0.1.0")
+        title = pattern.replace("${scope}", "").replace("${component}", "").replace("${version}", "0.1.0")
 
         self.assertEqual(cc.check_title(title), [], title)
 
