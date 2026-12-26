@@ -7,6 +7,7 @@ import (
 
 	"go.krak3n.dev/foundation"
 	"go.krak3n.dev/foundation/health/monitor"
+	"go.krak3n.dev/foundation/internal/nilcheck"
 	"go.krak3n.dev/foundation/transport/http"
 )
 
@@ -39,7 +40,8 @@ type ServerOption interface {
 
 // WithRegistry sets the monitor registry for the server.
 // The default uses the probes registry from the [*foundation.F], which is suitable for most applications.
-// This option is useful for tests that need to use a custom registry.
+// This option is useful for tests that need to use a custom registry. A nil one
+// means the default.
 //
 // The registry is the program's: the framework only reads it, and never clears it.
 // A program that restarts should make it in the root function, so that each
@@ -74,22 +76,28 @@ func Server(f *foundation.F, opts ...ServerOption) {
 		f.Help(serverHelp)
 
 		cfg := defaultServerConfig()
-		cfg.Registry = f.Probes()
 
 		f.Config().Load(&cfg)
 
 		serverOptions(opts).applyServerConfig(&cfg)
+
+		if nilcheck.Is(cfg.Registry) {
+			cfg.Registry = f.Probes()
+		}
 
 		handlerOptions := slices.Clone(cfg.HandlerOptions)
 		if cfg.Verbose {
 			handlerOptions = append(handlerOptions, WithVerbose())
 		}
 
+		hc, err := newHandlerConfig(handlerOptions)
+		if err != nil {
+			f.Fail(err)
+		}
+
 		// The server puts its own probe at ProbePath. It must not be where an
 		// endpoint of this server is, which it would hide. The path is not in the
 		// error, as it is configuration.
-		hc := newHandlerConfig(handlerOptions)
-
 		if slices.Contains([]string{hc.healthPath, hc.startupPath, hc.readyPath, hc.livePath}, cfg.ProbePath) {
 			f.Fail(errors.New("probe path is the path of an endpoint of the health server, which it would hide"))
 		}
