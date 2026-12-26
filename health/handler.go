@@ -21,15 +21,6 @@ type HandlerOption interface {
 	applyHandlerConfig(*handlerConfig)
 }
 
-// HandlerOptionFunc is an adapter to allow the use of ordinary functions as
-// [HandlerOption] values. If f is a function with the appropriate signature,
-// HandlerOptionFunc(f) is a [HandlerOption] that calls f.
-type HandlerOptionFunc func(*handlerConfig)
-
-func (f HandlerOptionFunc) applyHandlerConfig(cfg *handlerConfig) {
-	f(cfg)
-}
-
 // HandlerOptions is a slice of HandlerOption that can be applied to a handler configuration.
 type HandlerOptions []HandlerOption
 
