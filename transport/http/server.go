@@ -9,13 +9,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	pathpkg "path"
-	"strings"
 	"time"
-	"unicode"
 
 	"go.krak3n.dev/foundation"
 	"go.krak3n.dev/foundation/health/monitor"
+	"go.krak3n.dev/foundation/internal/muxpath"
 	"go.krak3n.dev/foundation/internal/nilcheck"
 )
 
@@ -225,8 +223,8 @@ func ServerWithConfig(f *foundation.F, cfg ServerConfig, handler http.Handler) {
 
 	// Mistakes in the configuration fail the server here, before it listens,
 	// rather than leaving it running as something else.
-	if err := validateProbePath(cfg.ProbePath); err != nil {
-		f.Fail(err)
+	if err := muxpath.Check(cfg.ProbePath); err != nil {
+		f.Fail(fmt.Errorf("probe path %w", err))
 	}
 
 	shutdownTimeout := shutdownBudget(f, cfg)
@@ -441,42 +439,6 @@ func listenError(err error) error {
 	}
 
 	return errors.New("listening failed")
-}
-
-// validateProbePath checks that path is somewhere a probe can be put. It is
-// formatted into a [http.ServeMux] pattern, where some paths panic and others
-// would take over requests that belong to the application. Its errors never
-// repeat the path, which may have come from anywhere.
-func validateProbePath(path string) error {
-	switch {
-	case path == "":
-		return errors.New("probe path is empty")
-	case path[0] != '/':
-		return errors.New("probe path must start with /")
-	case path == "/":
-		return errors.New(`probe path can't be "/": it would answer every GET request, so the application would never see one`)
-	}
-
-	for _, r := range path {
-		switch {
-		case unicode.IsSpace(r) || unicode.IsControl(r):
-			return errors.New("probe path can't contain spaces or control characters")
-		case r == '{' || r == '}':
-			return errors.New("probe path can't contain { or }, which are wildcards in a pattern")
-		case r == '?' || r == '#':
-			return errors.New("probe path can't contain a query or fragment")
-		}
-	}
-
-	if strings.HasSuffix(path, "/") {
-		return errors.New("probe path can't end in /, which would match everything beneath it")
-	}
-
-	if pathpkg.Clean(path) != path {
-		return errors.New("probe path is not a clean path: it has //, . or .. in it")
-	}
-
-	return nil
 }
 
 // InjectProbe wraps the provided HTTP handler with a new handler that includes a

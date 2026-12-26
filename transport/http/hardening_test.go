@@ -583,7 +583,7 @@ func servingTLS(r *foundationtest.LogRecorder) string {
 // A probe path that is not a path to a probe is refused when the server starts,
 // not left to panic in the mux or to answer for every request.
 func TestInvalidProbePathsFailAtStartup(t *testing.T) {
-	for _, path := range []string{"", "/", "no-slash", "/a b", "/a\tb", "/{x}", "/a/{$}", "/a?b", "/a#b", "/a/", "/a/../b", "//a", "/a/./b", "GET /a"} {
+	for _, path := range []string{"", "/", "no-slash", "/a b", "/a\tb", "/{x}", "/a/{$}", "/a?b", "/a#b", "/a/", "/a/../b", "//a", "/a/./b", "GET /a", "/%61"} {
 		t.Run(path, func(t *testing.T) {
 			codes, errs := startupFailure(t, []opt{withProbePath(path)})
 

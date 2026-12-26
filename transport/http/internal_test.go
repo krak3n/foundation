@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -280,34 +279,3 @@ var (
 	_ monitor.Probe = (*probe)(nil)
 	_               = env.New
 )
-
-func TestValidateProbePath(t *testing.T) {
-	t.Parallel()
-
-	valid := []string{"/_probe", "/healthz", "/a/b", "/a-b_c.d", "/v1/ready", "/ü"}
-
-	for _, path := range valid {
-		if err := validateProbePath(path); err != nil {
-			t.Errorf("%q should be valid: %v", path, err)
-		}
-	}
-
-	invalid := []string{
-		"", "/", "a", "/a b", "/a\tb", "/a\nb", "/{x}", "/a/{$}", "/a?b", "/a#b",
-		"/a/", "/a/../b", "//a", "/a/./b", "GET /a", "/a\x00b",
-	}
-
-	for _, path := range invalid {
-		err := validateProbePath(path)
-		if err == nil {
-			t.Errorf("%q should be invalid", path)
-
-			continue
-		}
-
-		// The message says what is wrong with it.
-		if !strings.Contains(err.Error(), "probe path") {
-			t.Errorf("%q: the error should be about the probe path: %v", path, err)
-		}
-	}
-}
