@@ -7,7 +7,7 @@ import (
 )
 
 // An Option configures the health handler and the health server alike, so it can
-// be given to either: [WithVerbose], [WithProbeTimeout] and [WithResultsMarshaler].
+// be given to either.
 type Option interface {
 	ServerOption
 	HandlerOption
@@ -23,6 +23,42 @@ func (o handlerOption) applyHandlerConfig(c *handlerConfig) {
 
 func (o handlerOption) applyServerConfig(c *ServerConfig) {
 	c.HandlerOptions = append(c.HandlerOptions, o)
+}
+
+// WithHealthPath sets the path for the health endpoint. The default is "/healthz".
+//
+// The path of an endpoint is a plain one, such as "/alive": it starts with a / and
+// doesn't end in one, and has no wildcard, escape, query, space or empty segment.
+// No two endpoints can have the same path. A mistake stops [Server] from starting,
+// and makes [Handler] panic.
+func WithHealthPath(p string) Option {
+	return handlerOption(func(c *handlerConfig) {
+		c.healthPath = p
+	})
+}
+
+// WithStartupPath sets the path for the startup endpoint. The default is
+// "/startup". See [WithHealthPath] for what it can be.
+func WithStartupPath(p string) Option {
+	return handlerOption(func(c *handlerConfig) {
+		c.startupPath = p
+	})
+}
+
+// WithReadyPath sets the path for the readiness endpoint. The default is
+// "/readyz". See [WithHealthPath] for what it can be.
+func WithReadyPath(p string) Option {
+	return handlerOption(func(c *handlerConfig) {
+		c.readyPath = p
+	})
+}
+
+// WithLivePath sets the path for the liveness endpoint. The default is "/livez".
+// See [WithHealthPath] for what it can be.
+func WithLivePath(p string) Option {
+	return handlerOption(func(c *handlerConfig) {
+		c.livePath = p
+	})
 }
 
 // WithVerbose allows a client to ask for the detail of each probe by adding
@@ -57,18 +93,11 @@ func WithProbeTimeout(d time.Duration) Option {
 // WithResultsMarshaler sets the marshaler for the health results shown by
 // ?verbose. The default is a Kubernetes style marshaler, one line per probe.
 // See https://kubernetes.io/docs/reference/using-api/health-checks/
+//
+// A nil marshaler means the default. If the marshaler returns an error it is
+// logged, and the response is only the verdict.
 func WithResultsMarshaler(m monitor.ResultsMarshaler) Option {
-	return &withResultsMarshaler{m: m}
-}
-
-type withResultsMarshaler struct {
-	m monitor.ResultsMarshaler
-}
-
-func (o *withResultsMarshaler) applyServerConfig(c *ServerConfig) {
-	c.HandlerOptions = append(c.HandlerOptions, o)
-}
-
-func (o *withResultsMarshaler) applyHandlerConfig(c *handlerConfig) {
-	c.marshaler = o.m
+	return handlerOption(func(c *handlerConfig) {
+		c.marshaler = m
+	})
 }

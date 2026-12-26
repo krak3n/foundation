@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"go.krak3n.dev/foundation/health/monitor"
+	"go.krak3n.dev/foundation/internal/muxpath"
+	"go.krak3n.dev/foundation/internal/nilcheck"
+	"go.krak3n.dev/foundation/internal/safetext"
 )
 
 // A HandlerOption configures the behavior of the health handler.
@@ -38,44 +41,15 @@ func (opts HandlerOptions) applyHandlerConfig(cfg *handlerConfig) {
 	}
 }
 
-// WithHealthPath sets the path for the health endpoint. The default is "/healthz".
-func WithHealthPath(p string) HandlerOption {
-	return HandlerOptionFunc(func(cfg *handlerConfig) {
-		cfg.healthPath = p
-	})
-}
-
-// WithStartupPath sets the path for the startup endpoint. The default is "/startup".
-func WithStartupPath(p string) HandlerOption {
-	return HandlerOptionFunc(func(cfg *handlerConfig) {
-		cfg.startupPath = p
-	})
-}
-
-// WithReadyPath sets the path for the readiness endpoint. The default is "/readyz".
-func WithReadyPath(p string) HandlerOption {
-	return HandlerOptionFunc(func(cfg *handlerConfig) {
-		cfg.readyPath = p
-	})
-}
-
-// WithLivePath sets the path for the liveness endpoint. The default is "/livez".
-func WithLivePath(p string) HandlerOption {
-	return HandlerOptionFunc(func(cfg *handlerConfig) {
-		cfg.livePath = p
-	})
-}
-
 // A Registry provides access to the registered health probes.
 type Registry interface {
 	Seq() iter.Seq[monitor.Probe]
 }
 
 // newHandlerConfig is the configuration of a handler with the options applied to
-// its defaults.
-func newHandlerConfig(opts []HandlerOption) handlerConfig {
+// its defaults, and what is wrong with its paths, if anything.
+func newHandlerConfig(opts []HandlerOption) (handlerConfig, error) {
 	cfg := handlerConfig{
-		marshaler:   monitor.KubernetesResultsMarshaler(),
 		healthPath:  "/healthz",
 		startupPath: "/startup",
 		readyPath:   "/readyz",
@@ -84,14 +58,20 @@ func newHandlerConfig(opts []HandlerOption) handlerConfig {
 
 	HandlerOptions(opts).applyHandlerConfig(&cfg)
 
-	return cfg
+	return cfg, cfg.checkPaths()
 }
 
 // Handler returns an [http.Handler] that serves the health endpoints based on the provided registry and options.
+//
+// It panics if an endpoint is given a path it can't have, as [http.ServeMux] does
+// for a pattern: see [WithHealthPath].
 func Handler(registry Registry, opts ...HandlerOption) http.Handler {
 	mux := http.NewServeMux()
 
-	cfg := newHandlerConfig(opts)
+	cfg, err := newHandlerConfig(opts)
+	if err != nil {
+		panic(fmt.Sprintf("health: %v", err))
+	}
 
 	// One runner for every endpoint, so a probe is run once at a time however it
 	// is asked for.
@@ -112,15 +92,23 @@ func Handler(registry Registry, opts ...HandlerOption) http.Handler {
 // has the default timeout, and only one run of a probe is in flight at a time;
 // see [WithProbeTimeout]. The response is only the verdict unless [WithVerbose]
 // is given and the client asks with ?verbose.
+//
+// A nil marshaler means the default one, and [WithResultsMarshaler] wins over
+// marshaler. The options that set a path do nothing here: the handler is wherever
+// the caller puts it.
 func HandlerFunc(registry Registry, marshaler monitor.ResultsMarshaler, mode monitor.Mode, opts ...HandlerOption) http.HandlerFunc {
-	var cfg handlerConfig
+	cfg := handlerConfig{marshaler: marshaler}
 
 	HandlerOptions(opts).applyHandlerConfig(&cfg)
 
-	return handlerFunc(registry, marshaler, mode, newRunner(cfg.probeTimeout), cfg.verbose)
+	return handlerFunc(registry, cfg.marshaler, mode, newRunner(cfg.probeTimeout), cfg.verbose)
 }
 
 func handlerFunc(registry Registry, marshaler monitor.ResultsMarshaler, mode monitor.Mode, run *runner, allowVerbose bool) http.HandlerFunc {
+	if nilcheck.Is(marshaler) {
+		marshaler = monitor.KubernetesResultsMarshaler()
+	}
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		var (
 			wg  sync.WaitGroup
@@ -184,7 +172,11 @@ func handlerFunc(registry Registry, marshaler monitor.ResultsMarshaler, mode mon
 
 			b, err := marshaler.MarshalResults(results)
 			if err != nil {
-				slog.Error("failed to marshal health results", slog.String("err", err.Error()))
+				// Its error can quote a probe's, and what it did write is not to be
+				// trusted: only the verdict is sent.
+				slog.Error("failed to marshal health results", slog.String("err", safetext.Clip(err.Error(), maxErrText)))
+
+				b = nil
 			}
 
 			if _, err := w.Write(b); err != nil {
@@ -223,4 +215,26 @@ type handlerConfig struct {
 	startupPath  string
 	readyPath    string
 	livePath     string
+}
+
+// checkPaths reports the first path that an endpoint can't be at, or that two of
+// them share.
+func (c *handlerConfig) checkPaths() error {
+	seen := make(map[string]string)
+
+	for _, endpoint := range []struct{ name, path string }{
+		{"health", c.healthPath}, {"startup", c.startupPath}, {"ready", c.readyPath}, {"live", c.livePath},
+	} {
+		if err := muxpath.Check(endpoint.path); err != nil {
+			return fmt.Errorf("%s path %w", endpoint.name, err)
+		}
+
+		if other, taken := seen[endpoint.path]; taken {
+			return fmt.Errorf("%s path is the same as the %s path", endpoint.name, other)
+		}
+
+		seen[endpoint.path] = endpoint.name
+	}
+
+	return nil
 }
