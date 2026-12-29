@@ -363,7 +363,7 @@ func (c *Config) Validate() error {
 - `Load` calls it only if nothing else went wrong, so it never has to cope with a half loaded struct. That means problems show in two stages: fix the missing and malformed values, then the rules between them.
 - Return several problems with `errors.Join`; each is logged on its own line, nested joins included. A `*config.FieldError` names the field it is about; any other error is logged without one.
 - Only the struct given to `Load` is validated. Its `Validate` calls those of nested structs if they should run.
-- It runs on every `Load`. Components such as `http.Server` load and then apply programmatic option overrides, so `required` and `Validate` suit your own structs rather than fields that options can fill in.
+- It runs on every `Load`. Components such as `transport/http.Server` load and then apply programmatic option overrides, so `required` and `Validate` suit your own structs rather than fields that options can fill in.
 
 See `examples/config/validate`.
 

@@ -197,8 +197,9 @@ func exported(t *testing.T, dir string) map[string]bool {
 	return names
 }
 
-// methodsOfF lists the exported methods of *F in the core package in dir.
-func methodsOfF(t *testing.T, dir string) map[string]bool {
+// methodsOf lists the exported methods of a pointer to the type called typ in the
+// package in dir.
+func methodsOf(t *testing.T, dir, typ string) map[string]bool {
 	t.Helper()
 
 	names := map[string]bool{}
@@ -211,7 +212,7 @@ func methodsOfF(t *testing.T, dir string) map[string]bool {
 			}
 
 			if star, ok := d.Recv.List[0].Type.(*ast.StarExpr); ok {
-				if id, ok := star.X.(*ast.Ident); ok && id.Name == "F" {
+				if id, ok := star.X.(*ast.Ident); ok && id.Name == typ {
 					names[d.Name.Name] = true
 				}
 			}
@@ -268,7 +269,7 @@ func codeIn(doc string) string {
 }
 
 // What the README shows exists: a name it uses from one of our packages, and a method it
-// calls on f, is really there, so a rename can't leave it behind.
+// calls on f or on f.Config(), is really there, so a rename can't leave it behind.
 func TestEveryNameTheReadmeUsesExists(t *testing.T) {
 	packages := map[string]string{
 		"yaml":       ".",
@@ -283,7 +284,8 @@ func TestEveryNameTheReadmeUsesExists(t *testing.T) {
 		known[pkg] = exported(t, dir)
 	}
 
-	methods := methodsOfF(t, "../..")
+	methods := methodsOf(t, "../..", "F")
+	configMethods := methodsOf(t, "../..", "Config")
 	code := codeIn(read(t, "README.md"))
 	used := 0
 
@@ -300,6 +302,14 @@ func TestEveryNameTheReadmeUsesExists(t *testing.T) {
 
 		if !methods[m[1]] {
 			t.Errorf("the README calls f.%s, which is not a method of *F", m[1])
+		}
+	}
+
+	for _, m := range regexp.MustCompile(`\bf\.Config\(\)\.([A-Z]\w*)`).FindAllStringSubmatch(code, -1) {
+		used++
+
+		if !configMethods[m[1]] {
+			t.Errorf("the README calls f.Config().%s, which is not a method of *Config", m[1])
 		}
 	}
 

@@ -253,9 +253,10 @@ func exported(t *testing.T, dir string) map[string]bool {
 	return names
 }
 
-// What the README shows exists: a name it uses from one of our packages, and a
-// method it calls on f, is really there, so a rename can't leave it behind.
-func TestEveryNameTheReadmeUsesExists(t *testing.T) {
+// What the README and the guide show exists: a name they use from one of our
+// packages, and a method they call on f or on f.Config(), is really there, so a
+// rename can't leave it behind.
+func TestEveryNameTheDocsUseExists(t *testing.T) {
 	packages := map[string]string{
 		"foundation":     ".",
 		"interrupt":      "interrupt",
@@ -263,51 +264,82 @@ func TestEveryNameTheReadmeUsesExists(t *testing.T) {
 		"monitor":        "health/monitor",
 		"config":         "config",
 		"env":            "config/env",
+		"etcd":           "config/etcd",
 		"flags":          "config/flags",
+		"json":           "config/json",
+		"yaml":           "config/yaml",
 		"watch":          "watch",
 		"foundationtest": "foundationtest",
 		"transport":      "transport/http",
+		"transport/http": "transport/http",
 	}
 
-	known := map[string]map[string]bool{}
+	known := map[string]map[string]bool{
+		"f":          methods(reflect.TypeFor[*foundation.F]()),
+		"f.Config()": methods(reflect.TypeFor[*foundation.Config]()),
+	}
 	for pkg, dir := range packages {
 		known[pkg] = exported(t, dir)
 	}
 
-	methods := map[string]bool{}
-	typ := reflect.TypeFor[*foundation.F]()
+	// What is before a name is the whole of it, so not the end of a path or of a
+	// longer name. The three dots are a variadic parameter's.
+	name := regexp.MustCompile(`(?:^|\.\.\.|[^\w./])(f\.Config\(\)|transport/http|[a-z]\w*)\.([A-Z]\w*)`)
+
+	// least is how many names the document has to show, or the check is not finding
+	// them.
+	for doc, least := range map[string]int{"README.md": 10, "CONFIG.md": 100} {
+		t.Run(doc, func(t *testing.T) {
+			used := 0
+
+			for _, m := range name.FindAllStringSubmatch(codeIn(read(t, doc)), -1) {
+				names, ours := known[m[1]]
+				if !ours {
+					continue
+				}
+
+				used++
+
+				if !names[m[2]] {
+					t.Errorf("%s uses %s.%s, which does not exist", doc, m[1], m[2])
+				}
+			}
+
+			if used < least {
+				t.Errorf("only %d names were checked, want at least %d: %s is expected to show real code", used, least, doc)
+			}
+		})
+	}
+}
+
+// methods lists the exported methods of typ.
+func methods(typ reflect.Type) map[string]bool {
+	names := map[string]bool{}
 
 	for i := range typ.NumMethod() {
-		methods[typ.Method(i).Name] = true
+		names[typ.Method(i).Name] = true
 	}
 
-	used := 0
+	return names
+}
 
-	for _, b := range blocks(read(t, "README.md")) {
-		if b.lang != "go" {
-			continue
-		}
+// codeIn is the code of a document: its Go blocks and its inline code spans.
+func codeIn(doc string) string {
+	var out strings.Builder
 
-		for _, m := range regexp.MustCompile(`\b(foundation|interrupt|health|monitor|config|env|flags|watch|foundationtest|transport)\.([A-Z]\w*)`).FindAllStringSubmatch(b.text, -1) {
-			used++
-
-			if !known[m[1]][m[2]] {
-				t.Errorf("the README uses %s.%s, which does not exist", m[1], m[2])
-			}
-		}
-
-		for _, m := range regexp.MustCompile(`\bf\.([A-Z]\w*)\(`).FindAllStringSubmatch(b.text, -1) {
-			used++
-
-			if !methods[m[1]] {
-				t.Errorf("the README calls f.%s, which is not a method of *F", m[1])
-			}
+	for _, b := range blocks(doc) {
+		if b.lang == "go" {
+			out.WriteString(b.text)
 		}
 	}
 
-	if used < 10 {
-		t.Errorf("only %d names were checked: the README is expected to show real code", used)
+	prose := regexp.MustCompile("(?s)```.*?```").ReplaceAllString(doc, "")
+
+	for _, m := range regexp.MustCompile("`([^`\n]+)`").FindAllStringSubmatch(prose, -1) {
+		out.WriteString(m[1] + "\n")
 	}
+
+	return out.String()
 }
 
 var link = regexp.MustCompile(`\]\(([^)\s]+)\)`)
