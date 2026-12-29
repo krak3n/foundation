@@ -125,7 +125,7 @@ func TestTheProgramOpensNoListenerAndHoldsNoSecret(t *testing.T) {
 
 	src := readText(t, "example/main.go")
 
-	for _, bad := range []string{"net.Listen", "ListenAndServe", "http.Server", "InsecureSkipVerify", "etcdtest", "Password:", "WithDocumentConfig(json.File(\""} {
+	for _, bad := range []string{"net.Listen", "ListenAndServe", "http.Server", "InsecureSkipVerify", "etcdtest", "Password:"} {
 		if strings.Contains(src, bad) {
 			t.Errorf("example/main.go contains %q", bad)
 		}

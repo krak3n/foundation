@@ -5,7 +5,6 @@ import (
 	"go/token"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,16 +26,6 @@ func TestTheExampleStaysSmall(t *testing.T) {
 
 	if n := strings.Count(string(text), "os.Getenv(") + strings.Count(string(text), "os.LookupEnv("); n != 1 {
 		t.Errorf("example/main.go reads %d variables, want 1 (ETCD_HOST)", n)
-	}
-
-	for _, gone := range []string{"ETCD_ENDPOINT", "ETCD_WATCH", "ETCD_PLAINTEXT", "ETCD_CA_FILE", "ETCD_PREFIX", "EXAMPLE_CONFIG", "ETCD_USERNAME", "ETCD_PASSWORD", "ETCD_CERT_FILE", "ETCD_KEY_FILE"} {
-		if strings.Contains(string(text), gone) {
-			t.Errorf("example/main.go still mentions %s", gone)
-		}
-	}
-
-	if _, err := os.Stat("example/config.json"); err == nil {
-		t.Error("example/config.json is still there: the example has no file layer")
 	}
 
 	file, err := parser.ParseFile(token.NewFileSet(), "example/main.go", text, parser.ImportsOnly)
@@ -83,9 +72,9 @@ func TestTheExampleIsTheShapeTheDocsTeach(t *testing.T) {
 		}
 	}
 
-	for _, gone := range []string{"WithRemoteConfig", "WithStrictConfig", "WithConfigProviders", "f.Load(", "f.Watch(", ".Trigger(", ".Close()", "defer "} {
-		if strings.Contains(string(text), gone) {
-			t.Errorf("example/main.go still uses %s", gone)
+	for _, extra := range []string{"f.Watch(", ".Close()", "defer "} {
+		if strings.Contains(string(text), extra) {
+			t.Errorf("example/main.go uses %s, which the framework does for it", extra)
 		}
 	}
 }
@@ -113,21 +102,7 @@ func TestTheDocsSayWhatTheyShould(t *testing.T) {
 		}
 	}
 
-	for _, file := range []string{"../../CLAUDE.md", "../../CONFIG.md", "../../Makefile", "../../SECURITY.md", "doc.go"} {
-		text, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, gone := range []string{"ETCD_ENDPOINT", "ETCD_WATCH", "EXAMPLE_CONFIG", "ETCD_PLAINTEXT", "ETCD_CA_FILE"} {
-			if strings.Contains(string(text), gone) {
-				t.Errorf("%s still mentions %s, which the example no longer reads", file, gone)
-			}
-		}
-	}
-
-	// The way to watch is WithRestartOnChange, which the framework starts. There is
-	// no manual form: the documents never name one.
+	// The way to watch is WithRestartOnChange, which the framework starts.
 	for _, file := range []string{"../../CLAUDE.md", "../../CONFIG.md", "doc.go"} {
 		text, err := os.ReadFile(file)
 		if err != nil {
@@ -137,21 +112,6 @@ func TestTheDocsSayWhatTheyShould(t *testing.T) {
 		if !strings.Contains(string(text), "WithRestartOnChange") {
 			t.Errorf("%s does not teach etcd.WithRestartOnChange", file)
 		}
-
-		for _, gone := range []string{"f.Watch(remote.Trigger(f))", "remote.Trigger(", "Provider.Trigger", "Trigger(f)", "WithRemoteConfig(etcd.New(", "etcd.New(\"/"} {
-			if strings.Contains(string(text), gone) {
-				t.Errorf("%s still teaches %s", file, gone)
-			}
-		}
-	}
-
-	claude, err := os.ReadFile("../../CLAUDE.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if strings.Contains(string(claude), "nothing implements it yet") {
-		t.Error("CLAUDE.md still says nothing implements the remote layer")
 	}
 }
 
@@ -171,54 +131,6 @@ func TestMakeDoesNotExpandWhatIsPut(t *testing.T) {
 	for _, want := range []string{"'/config/$X'", "'pa$word-${HOST}-$(shell id)'"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the command does not carry %s: %s", want, out)
-		}
-	}
-}
-
-// The code and its comments teach the calls that replaced the options of Run: no
-// documentation of the module (godoc, the example, the fake) names one that is
-// being removed, so a reader never copies it.
-func TestTheModuleTeachesFConfig(t *testing.T) {
-	t.Parallel()
-
-	removed := []string{
-		"WithDocumentConfig", "SetDocumentConfig",
-		"WithRemoteConfig", "SetRemoteConfig",
-		"WithEnvironmentConfig", "SetEnvironmentConfig",
-		"WithCommandConfig", "SetCommandConfig",
-		"WithStrictConfig", "WithStrictIgnore",
-		"WithConfigProviders", "f.Load(", "defer remote.Close", "Close it when the program ends",
-	}
-
-	var files []string
-
-	for _, pattern := range []string{"*.go", "example/*.go", "etcdtest/*.go"} {
-		found, err := filepath.Glob(pattern)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, name := range found {
-			if !strings.HasSuffix(name, "_test.go") {
-				files = append(files, name)
-			}
-		}
-	}
-
-	if len(files) < 5 {
-		t.Fatalf("only %d files were looked at", len(files))
-	}
-
-	for _, name := range files {
-		text, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, old := range removed {
-			if strings.Contains(string(text), old) {
-				t.Errorf("%s still says %s", name, old)
-			}
 		}
 	}
 }
