@@ -13,8 +13,7 @@ import (
 // The exported names of the package are the ones listed here and no others, so
 // adding or removing one is a decision in a review and never a side effect. A
 // provider that can restart the program says so with RestartTrigger and asks for it
-// with the WithRestartOnChange of its own package: Restartable, RestartAsker and
-// Source, the older way that reported what a provider reads as plain data, are gone.
+// with the WithRestartOnChange of its own package.
 func TestTheExportedNamesAreTheOnesListed(t *testing.T) {
 	want := []string{
 		"Annotate",
