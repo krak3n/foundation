@@ -94,8 +94,10 @@ func WithProbeTimeout(d time.Duration) Option {
 // ?verbose. The default is a Kubernetes style marshaler, one line per probe.
 // See https://kubernetes.io/docs/reference/using-api/health-checks/
 //
-// A nil marshaler means the default. If the marshaler returns an error it is
-// logged, and the response is only the verdict.
+// A nil marshaler means the default. If the marshaler returns an error or
+// panics the response is only the verdict, and that is logged when it starts and
+// when it recovers, for each endpoint. It is called for every such request, with no
+// deadline, so it must not block.
 func WithResultsMarshaler(m monitor.ResultsMarshaler) Option {
 	return handlerOption(func(c *handlerConfig) {
 		c.marshaler = m

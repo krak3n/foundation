@@ -5,6 +5,7 @@ import (
 	"iter"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -100,6 +101,8 @@ func handlerFunc(registry Registry, marshaler monitor.ResultsMarshaler, mode mon
 		marshaler = monitor.KubernetesResultsMarshaler()
 	}
 
+	detail := &detailer{marshaler: marshaler, mode: mode}
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		var (
 			wg  sync.WaitGroup
@@ -156,27 +159,21 @@ func handlerFunc(registry Registry, marshaler monitor.ResultsMarshaler, mode mon
 
 		w.WriteHeader(code)
 
-		if verbose {
+		body := []byte(foot)
+
+		// A client that has gone is sent no detail: the results can hold its own
+		// cancellation, which says nothing of a probe or of the marshaler.
+		if verbose && r.Context().Err() == nil {
 			slices.SortFunc(results, func(a, b monitor.Result) int {
 				return strings.Compare(a.Name, b.Name)
 			})
 
-			b, err := marshaler.MarshalResults(results)
-			if err != nil {
-				// Its error can quote a probe's, and what it did write is not to be
-				// trusted: only the verdict is sent.
-				slog.Error("failed to marshal health results", slog.String("err", safetext.Clip(err.Error(), maxErrText)))
-
-				b = nil
-			}
-
-			if _, err := w.Write(b); err != nil {
-				slog.Error("failed to write verbose health results", slog.String("err", err.Error()))
-			}
+			body = slices.Concat(detail.of(results), body)
 		}
 
-		if _, err := w.Write([]byte(foot)); err != nil {
-			slog.Error("failed to write health result", slog.String("err", err.Error()))
+		// Any client can hang up, as often as it likes, so this is not an error.
+		if _, err := w.Write(body); err != nil {
+			slog.Debug("failed to write health result", slog.String("err", safetext.Clip(err.Error(), maxErrText)))
 		}
 	}
 }
@@ -228,4 +225,69 @@ func (c *handlerConfig) checkPaths() error {
 	}
 
 	return nil
+}
+
+// A detailer marshals the results that one endpoint shows for ?verbose. Anyone who
+// can reach the port can ask for them, so a marshaler that fails is logged when it
+// starts to and when it recovers, and not for every request.
+type detailer struct {
+	marshaler monitor.ResultsMarshaler
+	mode      monitor.Mode
+
+	mu      sync.Mutex
+	failing bool
+}
+
+// of returns the detail of results, or nothing if the marshaler returns an error or
+// panics: what it did write is then not to be trusted.
+func (d *detailer) of(results []monitor.Result) (detail []byte) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			d.note(fmt.Errorf("marshaler panicked: %v", rec), true)
+		}
+	}()
+
+	marshaled, err := d.marshaler.MarshalResults(results)
+
+	d.note(err, false)
+
+	if err != nil {
+		return nil
+	}
+
+	return marshaled
+}
+
+// note records whether the marshaler failed, and logs when that changes. The lock
+// is held while it logs, so the last line is always the current state.
+func (d *detailer) note(err error, panicked bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.failing == (err != nil) {
+		return
+	}
+
+	mode := slog.String("mode", d.mode.String())
+
+	if err == nil {
+		d.failing = false
+
+		slog.Info("health results marshaled again", mode)
+
+		return
+	}
+
+	var stack string
+	if panicked {
+		stack = string(debug.Stack())
+	}
+
+	// Before the state changes: asking err for its text can panic, and that is
+	// noted in its turn.
+	attrs := failureAttrs(mode, err, stack)
+
+	d.failing = true
+
+	slog.Error("failed to marshal health results", attrs...)
 }
