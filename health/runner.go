@@ -134,7 +134,7 @@ func (r *runner) execute(name string, probe monitor.Probe, call *run) {
 	}
 }
 
-// maxErrText is the most of the reason a probe failed that is logged, in bytes.
+// maxErrText is the most of the text of an error that is logged, in bytes.
 const maxErrText = 8 << 10
 
 // note records the latest status of a probe and logs when it changes for the
@@ -148,17 +148,25 @@ func (r *runner) note(name string, status monitor.Status, err error, stack strin
 
 	switch {
 	case status != monitor.StatusHealthy && (!seen || previous == monitor.StatusHealthy):
-		attrs := []any{slog.String("probe", name)}
-		if err != nil {
-			attrs = append(attrs, slog.String("err", safetext.Clip(err.Error(), maxErrText)))
-		}
-
-		if stack != "" {
-			attrs = append(attrs, slog.String("stack", stack))
-		}
-
-		slog.Warn("health probe failed", attrs...)
+		slog.Warn("health probe failed", failureAttrs(slog.String("probe", name), err, stack)...)
 	case status == monitor.StatusHealthy && seen && previous != monitor.StatusHealthy:
 		slog.Info("health probe recovered", slog.String("probe", name))
 	}
+}
+
+// failureAttrs are the attributes of a failure of subject in the log: the reason,
+// which can quote anything and so is escaped and cut short, and the stack of a
+// panic. Either can be missing.
+func failureAttrs(subject slog.Attr, err error, stack string) []any {
+	attrs := []any{subject}
+
+	if err != nil {
+		attrs = append(attrs, slog.String("err", safetext.Clip(err.Error(), maxErrText)))
+	}
+
+	if stack != "" {
+		attrs = append(attrs, slog.String("stack", stack))
+	}
+
+	return attrs
 }
