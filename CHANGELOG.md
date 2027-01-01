@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.0](https://github.com/krak3n/foundation/compare/v0.6.0...v0.7.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* health.HandlerOptionFunc is removed. No code outside the package could make a useful one; use the options of the package.
+* health.Handler panics if an endpoint is given a path that ends in a slash, or has a wildcard, a host, a method or an escape in it. Some of these were accepted before. Use a plain path such as /alive.
+* **http:** a probe path with a % in it, from code or from configuration, now stops the HTTP server from starting. Write the path without the escape.
+
+### Features
+
+* let the health server move its endpoints ([855348b](https://github.com/krak3n/foundation/commit/855348b77e6f8aa5528fdfee0b9855c89ced8b5d))
+* take away HandlerOptionFunc from health ([e9ca50c](https://github.com/krak3n/foundation/commit/e9ca50c7d6c31e392ec4c9fda862132fbc6bc673))
+
+
+### Bug Fixes
+
+* **http:** refuse an escape in the probe path ([7cde6fc](https://github.com/krak3n/foundation/commit/7cde6fc9dfbeaecd5ca8ac08149ff3b450a67733))
+* log a failing marshaler once, not per request ([98da104](https://github.com/krak3n/foundation/commit/98da10459b61ba74e888025d518d6cee36e28d65))
+
 ## [0.6.0](https://github.com/krak3n/foundation/compare/v0.5.0...v0.6.0) (2026-12-12)
 
 
