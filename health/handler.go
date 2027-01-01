@@ -118,8 +118,12 @@ func handlerFunc(registry Registry, marshaler monitor.ResultsMarshaler, mode mon
 		verbose := allowVerbose && asked
 
 		for probe := range FilterProbes(registry.Seq(), mode) {
+			// Not in the goroutine: a name that panics there would end the process,
+			// and here net/http recovers it.
+			name := probe.Name()
+
 			wg.Go(func() {
-				status, err := run.check(r.Context(), probe)
+				status, err := run.check(r.Context(), name, probe)
 
 				mtx.Lock()
 				defer mtx.Unlock()
@@ -130,7 +134,7 @@ func handlerFunc(registry Registry, marshaler monitor.ResultsMarshaler, mode mon
 
 				if verbose {
 					results = append(results, monitor.Result{
-						Name:   probe.Name(),
+						Name:   name,
 						Status: status,
 						Error:  err,
 					})
@@ -243,7 +247,7 @@ type detailer struct {
 func (d *detailer) of(results []monitor.Result) (detail []byte) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			d.note(fmt.Errorf("marshaler panicked: %v", rec), true)
+			d.note(fmt.Errorf("marshaler panicked: %s", panicText(rec)), true)
 		}
 	}()
 
@@ -285,7 +289,7 @@ func (d *detailer) note(err error, panicked bool) {
 
 	// Before the state changes: asking err for its text can panic, and that is
 	// noted in its turn.
-	attrs := failureAttrs(mode, err, stack)
+	attrs := failureAttrs(mode, errText(err), stack)
 
 	d.failing = true
 

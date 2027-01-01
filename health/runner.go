@@ -58,10 +58,9 @@ func newRunner(timeout time.Duration) *runner {
 
 // check returns the result of probe, starting a run if there isn't one, and
 // waiting for at most the timeout, or until ctx is done. The status is always
-// either healthy or unhealthy.
-func (r *runner) check(ctx context.Context, probe monitor.Probe) (monitor.Status, error) {
-	name := probe.Name()
-
+// either healthy or unhealthy. The caller gives the name of the probe, as asking
+// for it runs the program's code, which can panic.
+func (r *runner) check(ctx context.Context, name string, probe monitor.Probe) (monitor.Status, error) {
 	r.mu.Lock()
 
 	call, running := r.inflight[name]
@@ -83,7 +82,7 @@ func (r *runner) check(ctx context.Context, probe monitor.Probe) (monitor.Status
 	case <-timer.C:
 		err := fmt.Errorf("probe timed out after %s", r.timeout)
 
-		r.note(name, monitor.StatusUnhealthy, err, "")
+		r.note(name, monitor.StatusUnhealthy, err.Error(), "")
 
 		return monitor.StatusUnhealthy, err
 	case <-ctx.Done():
@@ -96,17 +95,19 @@ func (r *runner) execute(name string, probe monitor.Probe, call *run) {
 	// What is reported if the probe doesn't get as far as returning, such as when
 	// it calls runtime.Goexit.
 	call.status, call.err = monitor.StatusUnhealthy, errors.New("probe did not complete")
+	reason := call.err.Error()
 
 	// The stack of a panic, for the log only: the response must not show it.
 	var stack string
 
 	defer func() {
 		if rec := recover(); rec != nil {
-			call.status, call.err = monitor.StatusUnhealthy, fmt.Errorf("probe panicked: %v", rec)
+			call.status, call.err = monitor.StatusUnhealthy, fmt.Errorf("probe panicked: %s", panicText(rec))
+			reason = call.err.Error()
 			stack = string(debug.Stack())
 		}
 
-		r.note(name, call.status, call.err, stack)
+		r.note(name, call.status, reason, stack)
 
 		// Removed first, so a request that arrives once the result is out starts a
 		// fresh run.
@@ -122,15 +123,22 @@ func (r *runner) execute(name string, probe monitor.Probe, call *run) {
 
 	status, err := probe.Status(ctx)
 
-	switch {
-	case status == monitor.StatusHealthy && err == nil:
-		call.status, call.err = monitor.StatusHealthy, nil
-	case err != nil:
-		call.status, call.err = monitor.StatusUnhealthy, err
-	case status == monitor.StatusUnhealthy:
-		call.status, call.err = monitor.StatusUnhealthy, nil
-	default:
-		call.status, call.err = monitor.StatusUnhealthy, errors.New("status unknown")
+	if err == nil && status != monitor.StatusHealthy && status != monitor.StatusUnhealthy {
+		err = errors.New("status unknown")
+	}
+
+	// The text of err is asked for here, once, and kept for the log: it is the
+	// probe's code, so it can panic or hang as the probe can, and only here is that
+	// a failed probe.
+	var text string
+	if err != nil {
+		text = errText(err)
+	}
+
+	call.err, reason = err, text
+
+	if err == nil {
+		call.status = status
 	}
 }
 
@@ -140,7 +148,7 @@ const maxErrText = 8 << 10
 // note records the latest status of a probe and logs when it changes for the
 // worse or for the better: the reason a probe fails is kept out of the health
 // response by default, so this is where an operator finds it.
-func (r *runner) note(name string, status monitor.Status, err error, stack string) {
+func (r *runner) note(name string, status monitor.Status, reason, stack string) {
 	r.mu.Lock()
 	previous, seen := r.last[name]
 	r.last[name] = status
@@ -148,7 +156,7 @@ func (r *runner) note(name string, status monitor.Status, err error, stack strin
 
 	switch {
 	case status != monitor.StatusHealthy && (!seen || previous == monitor.StatusHealthy):
-		slog.Warn("health probe failed", failureAttrs(slog.String("probe", name), err, stack)...)
+		slog.Warn("health probe failed", failureAttrs(slog.String("probe", name), reason, stack)...)
 	case status == monitor.StatusHealthy && seen && previous != monitor.StatusHealthy:
 		slog.Info("health probe recovered", slog.String("probe", name))
 	}
@@ -156,12 +164,12 @@ func (r *runner) note(name string, status monitor.Status, err error, stack strin
 
 // failureAttrs are the attributes of a failure of subject in the log: the reason,
 // which can quote anything and so is escaped and cut short, and the stack of a
-// panic. Either can be missing.
-func failureAttrs(subject slog.Attr, err error, stack string) []any {
+// panic. Either can be empty, and is then left out.
+func failureAttrs(subject slog.Attr, reason, stack string) []any {
 	attrs := []any{subject}
 
-	if err != nil {
-		attrs = append(attrs, slog.String("err", safetext.Clip(err.Error(), maxErrText)))
+	if reason != "" {
+		attrs = append(attrs, slog.String("err", safetext.Clip(reason, maxErrText)))
 	}
 
 	if stack != "" {
@@ -169,4 +177,26 @@ func failureAttrs(subject slog.Attr, err error, stack string) []any {
 	}
 
 	return attrs
+}
+
+// errText is the text of err, or that it has none, so that a failure with an error
+// is never logged as one without.
+func errText(err error) string {
+	if text := err.Error(); text != "" {
+		return text
+	}
+
+	return "error with no text"
+}
+
+// panicText is the text of a recovered panic. The value is the program's own, so
+// showing it can panic too, which fmt recovers only once.
+func panicText(rec any) (text string) {
+	defer func() {
+		if recover() != nil {
+			text = fmt.Sprintf("a %T that can't be shown", rec)
+		}
+	}()
+
+	return fmt.Sprint(rec)
 }
